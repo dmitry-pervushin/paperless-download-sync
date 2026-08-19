@@ -1,27 +1,38 @@
 # impots.gouv.fr → Paperless-ngx
 
-Локальная утилита для личного пространства **particulier**:
+[Version russe](README.ru.md)
 
-1. открывает настоящий сайт impots.gouv.fr в видимом Chromium;
-2. вы входите и вводите код безопасности непосредственно на сайте;
-3. утилита обходит все активные годовые вкладки раздела `Documents`;
-4. сохраняет уникальные PDF и локальный manifest;
-5. сравнивает SHA-256 каждого PDF с оригиналами в Paperless-ngx;
-6. отправляет через API только отсутствующие файлы и ждёт завершения обработки.
+Outil local de synchronisation des documents fiscaux depuis l’**espace
+particulier** impots.gouv.fr vers Paperless-ngx.
 
-Пароль, налоговый номер и одноразовый код программа не читает и не сохраняет.
-Сессия браузера остаётся только в локальной папке `.state/`, API-токен Paperless
-берётся только из переменной окружения.
+Il permet de :
 
-## Требования
+1. ouvrir le véritable site impots.gouv.fr dans une fenêtre Chromium visible ;
+2. vous laisser vous authentifier et saisir le code de sécurité directement
+   sur le site officiel ;
+3. parcourir chaque année disponible dans la rubrique `Documents`, y compris
+   les documents liés qui ne sont pas affichés immédiatement ;
+4. enregistrer les PDF uniques ainsi qu’un manifeste local ;
+5. comparer le SHA-256 de chaque PDF avec les fichiers originaux déjà présents
+   dans Paperless-ngx ;
+6. envoyer par API uniquement les fichiers manquants et attendre la fin de
+   leur traitement.
 
-- Python 3.11 или новее;
-- доступ к личному пространству impots.gouv.fr;
-- Paperless-ngx с API-токеном пользователя, имеющего право добавлять и читать
-  документы;
-- macOS, Linux или Windows.
+L’outil ne lit ni ne conserve votre mot de passe, votre numéro fiscal ou votre
+code à usage unique. La session du navigateur reste uniquement dans le dossier
+local `.state/`. Le jeton API Paperless est lu depuis une variable
+d’environnement.
 
-## Установка
+## Prérequis
+
+- Python 3.11 ou une version plus récente ;
+- un accès à votre espace particulier impots.gouv.fr ;
+- une instance Paperless-ngx ;
+- un jeton API Paperless appartenant à un utilisateur autorisé à consulter et
+  à ajouter des documents ;
+- macOS, Linux ou Windows.
+
+## Installation
 
 ```bash
 python3 -m venv .venv
@@ -31,77 +42,103 @@ python -m playwright install chromium
 cp config.example.toml config.toml
 ```
 
-На Windows активация окружения:
+Sous Windows, activez l’environnement virtuel avec :
 
 ```powershell
 .venv\Scripts\Activate.ps1
 ```
 
-Отредактируйте `config.toml`: укажите URL вашего Paperless. Создайте API-токен
-в Paperless через меню пользователя → **My Profile**, затем задайте его только
-в текущем терминале:
+Modifiez ensuite `config.toml` et indiquez l’URL de votre instance Paperless :
+
+```toml
+[paperless]
+url = "https://paperless.example.net"
+```
+
+Créez un jeton API depuis le menu utilisateur de Paperless, dans **My
+Profile**, puis définissez-le uniquement dans le terminal courant :
 
 ```bash
-export PAPERLESS_TOKEN='ваш-токен'
+export PAPERLESS_TOKEN='votre-jeton'
 ```
 
-PowerShell:
+Sous PowerShell :
 
 ```powershell
-$env:PAPERLESS_TOKEN='ваш-токен'
+$env:PAPERLESS_TOKEN='votre-jeton'
 ```
 
-Чтобы каждому новому импортированному документу назначался уже существующий
-тег Paperless, укажите его имя:
+Ne placez pas le jeton dans `config.toml` et ne le publiez jamais dans le dépôt
+Git.
+
+### Taguer les nouveaux documents
+
+Pour appliquer un tag Paperless existant à chaque nouveau document importé,
+indiquez son nom dans `config.toml` :
 
 ```toml
 [import]
 tag_names = ["incoming"]
 ```
 
-Тег должен уже существовать. Документы, пропущенные как дубликаты, программа
-не изменяет.
+Le tag doit déjà exister dans Paperless. La recherche de son nom ne tient pas
+compte de la casse. Les documents ignorés parce qu’ils existent déjà ne sont
+pas modifiés.
 
-## Запуск
+## Utilisation
 
-Полная синхронизация:
+Pour effectuer une synchronisation complète :
 
 ```bash
 impots-paperless --config config.toml sync
 ```
 
-В открывшемся окне войдите в impots.gouv.fr и введите шестизначный код на
-самом сайте. После входа ничего больше вводить в терминале не требуется.
+Dans la fenêtre Chromium qui s’ouvre, connectez-vous à impots.gouv.fr et
+saisissez le code de sécurité à six chiffres directement sur le site. Aucune
+autre information d’authentification ne doit être saisie dans le terminal.
 
-Раздельные этапы для диагностики:
+Les étapes peuvent également être exécutées séparément :
 
 ```bash
+# Télécharger les PDF depuis impots.gouv.fr
 impots-paperless --config config.toml download
+
+# Construire ou reprendre l’index SHA-256 de Paperless
 impots-paperless --config config.toml paperless-index
+
+# Importer uniquement les PDF absents de Paperless
 impots-paperless --config config.toml import
 ```
 
-Результаты:
+Fichiers générés :
 
-- `downloads/` — оригинальные PDF и `manifest.json`;
-- `paperless-index.json` — локальный кэш хэшей оригиналов Paperless;
-- `sync-report.json` — отчёт `imported` / `skipped` / `failure`.
+- `downloads/` : PDF originaux et fichier `manifest.json` ;
+- `paperless-index.json` : cache local des empreintes des originaux Paperless ;
+- `sync-report.json` : rapport contenant les résultats `imported`, `skipped`
+  et `failure`.
 
-Повторный запуск безопасен: локальные файлы и документы Paperless сравниваются
-по содержимому, а не только по имени.
+L’index Paperless est enregistré régulièrement. Une indexation interrompue
+peut donc être reprise sans recommencer depuis le premier document.
 
-## Важные ограничения
+Les exécutions répétées sont sûres : la déduplication compare le contenu exact
+des fichiers, et non uniquement leur nom.
 
-- Это браузерная автоматизация, потому что публичного API для выгрузки
-  документов личного кабинета нет. После изменения верстки impots.gouv.fr
-  селекторы могут потребовать обновления.
-- Под «все» понимаются все PDF, доступные в разделе `Documents` личного
-  кабинета. По официальной справке сайт показывает там документы за 10 лет.
-  Платежи, переписка и описания недвижимости — отдельные разделы и в эту
-  выгрузку не входят.
-- Первая точная индексация Paperless скачивает каждый оригинал через API для
-  вычисления SHA-256. Следующие запуски используют кэш, пока документ не
-  изменился.
-- Если Paperless находится за HTTPS с частным сертификатом, лучше добавить
-  корневой сертификат в систему. `verify_tls = false` допускается только в
-  доверенной локальной сети.
+## Limites importantes
+
+- Il s’agit d’une automatisation du navigateur, car aucune API publique ne permet
+  de télécharger les documents de l’espace particulier. Une modification de
+  la structure du site impots.gouv.fr peut nécessiter une mise à jour de
+  l’outil.
+- « Tous les documents » désigne les PDF accessibles dans la rubrique
+  `Documents` du compte. Les paiements, la messagerie sécurisée et les
+  informations sur les biens immobiliers se trouvent dans d’autres rubriques
+  et ne sont pas téléchargés.
+- Lors de la première indexation exacte, l’outil télécharge chaque original
+  depuis l’API Paperless afin de calculer son SHA-256. Les exécutions suivantes
+  utilisent le cache tant que le document n’a pas été modifié.
+- Certaines installations Paperless situées derrière un reverse proxy
+  produisent des liens de pagination en `http://` alors que l’instance utilise
+  HTTPS. L’outil normalise automatiquement ces liens avec l’URL configurée.
+- Avec un certificat HTTPS privé, il est préférable d’installer l’autorité de
+  certification racine sur la machine. N’utilisez `verify_tls = false` que
+  dans un réseau local de confiance.
