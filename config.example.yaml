@@ -1,0 +1,45 @@
+impots:
+  # Visible browser profile. It keeps the authenticated session locally.
+  browser_profile: .state/impots-browser
+  download_dir: downloads
+  headless: false
+  login_timeout_seconds: 900
+
+paperless:
+  # Example: https://paperless.example.net
+  url: http://localhost:8000
+  # Never put the token here. Export PAPERLESS_TOKEN instead.
+  token_env: PAPERLESS_TOKEN
+  verify_tls: true
+  index_cache: paperless-index.json
+  request_timeout_seconds: 120
+
+import:
+  # Originals stay in downloads/. Canonical copies uploaded to Paperless are cached here.
+  normalized_dir: .state/normalized
+  # Numeric global IDs remain available when needed.
+  tag_ids: []
+  correspondent_id: 0
+  document_type_id: 0
+  # Opt in to updating correspondent/type and adding tags on exact documents
+  # already in Paperless. Existing tags are preserved.
+  update_existing_metadata: false
+  wait_for_tasks: true
+  task_timeout_seconds: 600
+
+  # All matching rules add their tags. The first matching rule that specifies
+  # document_type selects the type. Optional title_pattern must also match the
+  # original title. Names must already exist in Paperless.
+  rules:
+    - filename_pattern: 'Avis_de_taxes_foncieres'
+      document_type: "Avis d'impot"
+      tags: [impots, taxes-foncieres]
+      # Used only when the title contains no valid exact date.
+      date: 01/05/$Y
+    - filename_pattern: 'Decla_en_ligne'
+      document_type: Declaration
+      tags: [impots, declaration]
+    # An empty regular expression matches every filename. Keep it last.
+    - filename_pattern: ""
+      correspondent_name: Impots.gouv.fr
+      tags: [incoming]

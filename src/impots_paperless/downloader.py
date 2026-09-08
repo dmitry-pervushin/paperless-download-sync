@@ -28,7 +28,9 @@ from .config import ImpotsConfig
 from .files import is_pdf, safe_filename, unique_path
 from .manifest import (
     DownloadedDocument,
+    clean_document_title,
     load_download_manifest,
+    source_document_title,
     write_download_manifest,
 )
 
@@ -112,14 +114,11 @@ def _year_label(value: str) -> int | None:
 
 
 def _clean_document_title(value: str) -> str:
-    value = value.replace("\xa0", " ")
-    value = re.sub(
-        r"^\s*[«\"]?\s*Visualiser\s+PDF\s*[»\"]?\s*",
-        "",
-        value,
-        flags=re.IGNORECASE,
-    )
-    return " ".join(value.split()).strip() or "Document fiscal"
+    return clean_document_title(value)
+
+
+def _source_document_title(value: str) -> str:
+    return source_document_title(value)
 
 
 def _is_logged_in(page: Page) -> bool:
@@ -196,6 +195,18 @@ def _displayed_years(page: Page) -> list[int]:
     return sorted(years, reverse=True)
 
 
+def _wait_for_document_controls(page: Page) -> None:
+    try:
+        page.wait_for_selector(
+            ".fr-accordion-annee, [role=tab], .blocAnnee",
+            state="attached",
+            timeout=10_000,
+        )
+    except Exception:
+        # Older versions of the site may not expose year controls at all.
+        pass
+
+
 def _url_for_year(current_url: str, year: int) -> str:
     parts = urlsplit(current_url)
     query = dict(parse_qsl(parts.query, keep_blank_values=True))
@@ -203,6 +214,33 @@ def _url_for_year(current_url: str, year: int) -> str:
     return urlunsplit(
         (parts.scheme, parts.netloc, parts.path, urlencode(query), parts.fragment)
     )
+
+
+def _open_year(page: Page, documents_url: str, year: int) -> str:
+    page.goto(
+        documents_url,
+        wait_until="domcontentloaded",
+        timeout=30_000,
+    )
+    page.wait_for_timeout(500)
+    controls = dict(_year_controls(page))
+    control = controls.get(year)
+    if control is not None:
+        try:
+            control.click(timeout=10_000)
+            page.wait_for_load_state("domcontentloaded", timeout=10_000)
+            page.wait_for_timeout(1_000)
+            return "year control"
+        except Exception as exc:
+            print(f"Warning: could not activate year control {year}: {exc}")
+
+    page.goto(
+        _url_for_year(documents_url, year),
+        wait_until="domcontentloaded",
+        timeout=30_000,
+    )
+    page.wait_for_timeout(1_000)
+    return "URL fallback"
 
 
 def _collect_candidates(page: Page, year: int | None) -> list[Candidate]:
@@ -229,7 +267,7 @@ def _collect_candidates(page: Page, year: int | None) -> list[Candidate]:
             if not parameters:
                 continue
             button = form.locator('button[type="submit"], input[type="submit"]').first
-            title = _clean_document_title(
+            title = _source_document_title(
                 (button.get_attribute("title") or "")
                 if button.count()
                 else ""
@@ -244,7 +282,7 @@ def _collect_candidates(page: Page, year: int | None) -> list[Candidate]:
                     if element_id.startswith(("doc-item-", "xs_doc-item-")):
                         labelled = page.locator(f"#{element_id}")
                         if labelled.count():
-                            title = _clean_document_title(_text(labelled.first))
+                            title = _source_document_title(_text(labelled.first))
                             break
             url = urljoin(page.url, action)
             separator = "&" if "?" in url else "?"
@@ -265,8 +303,6 @@ def _collect_candidates(page: Page, year: int | None) -> list[Candidate]:
     for index in range(anchors.count()):
         anchor = anchors.nth(index)
         try:
-            if not anchor.is_visible():
-                continue
             href = (anchor.get_attribute("href") or "").strip()
             title = _text(anchor) or (anchor.get_attribute("title") or "").strip()
         except Exception:
@@ -301,31 +337,50 @@ def _collect_candidates(page: Page, year: int | None) -> list[Candidate]:
     return list(unique.values())
 
 
-def _discover(page: Page) -> list[Candidate]:
+def _discover(page: Page, diagnostic_profile_dir: Path | None = None) -> list[Candidate]:
     seen: dict[str, Candidate] = {}
+    _wait_for_document_controls(page)
     years = _displayed_years(page)
     if not years:
         current_year = _year_from_text(page.url)
         years = [current_year] if current_year is not None else []
     if not years:
         print("Warning: no year tabs detected; scanning the current page.")
-        return _collect_candidates(page, None)
+        candidates = _collect_candidates(page, None)
+        if diagnostic_profile_dir is not None:
+            diagnostic_dir = _write_diagnostics(page, diagnostic_profile_dir)
+            print(
+                "The page may expose only part of the document history. "
+                f"Local diagnostics were saved in {diagnostic_dir}."
+            )
+        return candidates
+
+    # The current DSFR layout renders every year's documents in the DOM at once,
+    # with inactive desktop tabs and mobile accordions merely hidden by CSS.  A
+    # single unscoped scan preserves the year found in each document title and
+    # avoids assigning all hidden documents to whichever tab was clicked first.
+    embedded_year_controls = page.locator("button.fr-accordion-annee").count()
+    if embedded_year_controls >= len(years):
+        candidates = _collect_candidates(page, None)
+        print("Years present in page: " + ", ".join(str(year) for year in years))
+        for year in years:
+            count = sum(candidate.year == year for candidate in candidates)
+            print(f"Year {year}: {count} PDF links in embedded panels")
+        return candidates
 
     print("Years to probe: " + ", ".join(str(year) for year in years))
     documents_url = page.url
     for year in years:
         try:
-            page.goto(
-                _url_for_year(documents_url, year),
-                wait_until="domcontentloaded",
-                timeout=30_000,
-            )
-            page.wait_for_timeout(500)
+            selection_method = _open_year(page, documents_url, year)
         except Exception as exc:
             print(f"Warning: could not probe year {year}: {exc}")
             continue
         year_candidates = _collect_candidates(page, year)
-        print(f"Year {year}: {len(year_candidates)} PDF forms")
+        print(
+            f"Year {year}: {len(year_candidates)} PDF forms "
+            f"via {selection_method}"
+        )
         for candidate in year_candidates:
             seen.setdefault(candidate.url, candidate)
     return list(seen.values())
@@ -338,6 +393,13 @@ def _write_diagnostics(page: Page, profile_dir: Path) -> Path:
     screenshot_path = directory / "documents-page.png"
     html_path.write_text(page.content(), encoding="utf-8")
     page.screenshot(path=str(screenshot_path), full_page=True)
+    for index, frame in enumerate(page.frames[1:], 1):
+        try:
+            (directory / f"documents-frame-{index}.html").write_text(
+                frame.content(), encoding="utf-8"
+            )
+        except Exception:
+            pass
     return directory
 
 
@@ -355,11 +417,14 @@ def _fetch_pdf(
     return body, headers
 
 
-def download_all(config: ImpotsConfig) -> list[DownloadedDocument]:
+def download_all(
+    config: ImpotsConfig, *, diagnostics_only: bool = False
+) -> list[DownloadedDocument]:
     config.download_dir.mkdir(parents=True, exist_ok=True)
     manifest_path = config.download_dir / "manifest.json"
     existing = load_download_manifest(manifest_path)
     by_hash = {item.sha256: item for item in existing if Path(item.path).exists()}
+    by_source_url = {item.source_url: item for item in by_hash.values()}
     documents = list(by_hash.values())
 
     with sync_playwright() as playwright:
@@ -373,7 +438,7 @@ def download_all(config: ImpotsConfig) -> list[DownloadedDocument]:
             page.goto(LOGIN_URL, wait_until="domcontentloaded")
             _wait_for_login(page, config.login_timeout_seconds)
             _open_documents(page)
-            candidates = _discover(page)
+            candidates = _discover(page, config.browser_profile)
             if not candidates:
                 diagnostic_dir = _write_diagnostics(page, config.browser_profile)
                 raise RuntimeError(
@@ -381,8 +446,16 @@ def download_all(config: ImpotsConfig) -> list[DownloadedDocument]:
                     f"Local diagnostics were saved in {diagnostic_dir}."
                 )
             print(f"Found {len(candidates)} candidate document links.")
+            if diagnostics_only:
+                diagnostic_dir = _write_diagnostics(page, config.browser_profile)
+                print(f"Local diagnostics: {diagnostic_dir}")
+                return documents
             downloaded_pdf_count = 0
             for number, candidate in enumerate(candidates, 1):
+                if candidate.url in by_source_url:
+                    downloaded_pdf_count += 1
+                    print(f"[{number}/{len(candidates)}] already downloaded")
+                    continue
                 try:
                     fetched = _fetch_pdf(context, candidate)
                 except PlaywrightTimeoutError:
@@ -407,6 +480,7 @@ def download_all(config: ImpotsConfig) -> list[DownloadedDocument]:
                     target, digest, candidate.url, candidate.title, candidate.year
                 )
                 by_hash[digest] = item
+                by_source_url[candidate.url] = item
                 documents.append(item)
                 downloaded_pdf_count += 1
                 write_download_manifest(manifest_path, documents)

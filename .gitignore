@@ -3,8 +3,10 @@ __pycache__/
 .pytest_cache/
 *.pyc
 .env
-config.toml
+config.yaml
 .state/
 downloads/
 paperless-index.json
 sync-report.json
+delete-by-name-report.json
+setup-me.sh
