@@ -47,7 +47,8 @@ def progress(value: str) -> None:
 def download_progress(number: int, total: int, title: str, status: str) -> None:
     label = " ".join(title.split())
     result = " ".join(status.split())
-    print(f"[{number}/{total}] {label} — {result}", flush=True)
+    counter = bright_blue(f"[{number}/{total}]")
+    print(f"{counter} {yellow(label)} — {gray(result)}", flush=True)
 
 
 def safe_error(exc: BaseException) -> str:

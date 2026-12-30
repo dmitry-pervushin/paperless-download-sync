@@ -34,3 +34,23 @@ def test_progress_is_cyan_and_ends_with_ellipsis(monkeypatch, capsys):
     progress("Fetching Paperless IDs")
 
     assert capsys.readouterr().out == f"{CYAN}Fetching Paperless IDs...{RESET}\n"
+
+
+def test_download_progress_colors_number_title_and_status(monkeypatch, capsys):
+    from paperless_import_common.console import download_progress
+    monkeypatch.delenv('NO_COLOR', raising=False)
+    monkeypatch.setenv('FORCE_COLOR', '1')
+    download_progress(194, 237, '2018-09-30 Account Statement — Equity Awards - NVDA', 'already downloaded')
+    assert capsys.readouterr().out == (
+        f'{BRIGHT_BLUE}[194/237]{RESET} '
+        f'{YELLOW}2018-09-30 Account Statement — Equity Awards - NVDA{RESET} — '
+        f'{GRAY}already downloaded{RESET}\n'
+    )
+
+
+def test_download_progress_redirected_output_has_no_color_codes(monkeypatch, capsys):
+    from paperless_import_common.console import download_progress
+    monkeypatch.delenv('FORCE_COLOR', raising=False)
+    monkeypatch.delenv('NO_COLOR', raising=False)
+    download_progress(1, 2, 'Statement', 'saved')
+    assert capsys.readouterr().out == '[1/2] Statement — saved\n'
