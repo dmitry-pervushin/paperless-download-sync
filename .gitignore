@@ -4,9 +4,16 @@ __pycache__/
 *.pyc
 .env
 config.yaml
+!/config.yaml
 .state/
 downloads/
 paperless-index.json
 sync-report.json
 delete-by-name-report.json
 setup-me.sh
+dist/
+*.egg-info/
+build/
+*.swp
+*.swo
+.DS_Store

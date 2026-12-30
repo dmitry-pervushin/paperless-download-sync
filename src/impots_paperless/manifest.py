@@ -80,6 +80,14 @@ class DownloadedDocument:
     year: int | None
     downloaded_at: str
 
+    @property
+    def import_title(self) -> str:
+        return clean_document_title(self.title)
+
+    @property
+    def import_created(self) -> str | None:
+        return document_date_from_title(self.title)
+
     @classmethod
     def create(
         cls,

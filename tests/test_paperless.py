@@ -572,7 +572,7 @@ def test_existing_document_status_is_gray(tmp_path: Path, monkeypatch, capsys):
     output = capsys.readouterr().out
     assert (
         "\033[90m  status: already exists in Paperless as document 42 "
-        "(exact normalized SHA-256)\033[0m"
+        "(exact normalized PDF content)\033[0m"
     ) in output
     assert "\033[94munset\033[0m" not in output
 

@@ -1,298 +1,229 @@
-# impots.gouv.fr → Paperless-ngx
+# paperless-download-sync
 
-[Version russe](README.ru.md)
+Единое приложение для документов **impots particuliers** и **Schwab Equity Award
+Center**. Оба адаптера используют `paperless-import-common`: клиент Paperless,
+нормализацию PDF, кэш копий, сравнение SHA-256, правила метаданных и ожидание задач.
 
-Outil local de synchronisation des documents fiscaux depuis l’**espace
-particulier** impots.gouv.fr vers Paperless-ngx.
+Короткая инструкция для копирования в DokuWiki — [README.dokuwiki](README.dokuwiki).
 
-Il permet de :
+В одном приложении доступны `paperless-import`, а также прежние команды
+`impots-paperless` и `schwab-paperless`. `paperless-toolbox` и `pdf-cleanup`
+по-прежнему поставляются общим пакетом.
 
-1. ouvrir le véritable site impots.gouv.fr dans une fenêtre Chromium visible ;
-2. vous laisser vous authentifier et saisir le code de sécurité directement
-   sur le site officiel ;
-3. parcourir chaque année disponible dans la rubrique `Documents`, y compris
-   les documents liés qui ne sont pas affichés immédiatement ;
-4. enregistrer les PDF uniques ainsi qu’un manifeste local ;
-5. comparer le SHA-256 de chaque PDF avec les fichiers originaux déjà présents
-   dans Paperless-ngx ;
-6. envoyer par API uniquement les fichiers manquants et attendre la fin de
-   leur traitement.
+## Установка
 
-L’outil ne lit ni ne conserve votre mot de passe, votre numéro fiscal ou votre
-code à usage unique. La session du navigateur reste uniquement dans le dossier
-local `.state/`. Le jeton API Paperless est lu depuis une variable
-d’environnement.
-
-## Prérequis
-
-- Python 3.11 ou une version plus récente ;
-- un accès à votre espace particulier impots.gouv.fr ;
-- une instance Paperless-ngx ;
-- un jeton API Paperless appartenant à un utilisateur autorisé à consulter et
-  à ajouter des documents ;
-- macOS, Linux ou Windows.
-
-## Installation
-
-Installation automatique :
+Один репозиторий содержит два Python-пакета: приложение `paperless-import` в корне
+и независимую библиотеку `paperless-import-common` в `packages/paperless-import-common`.
 
 ```bash
-./setup-venv.sh
-source .venv/bin/activate
+git clone https://github.com/dmitry-pervushin/paperless-download-sync.git
+cd paperless-download-sync
+./setup-venv.sh --dev
 ```
 
-Utilisez `--recreate` pour recréer l’environnement ou `--dev` pour installer
-les dépendances de développement.
-
-Installation manuelle :
+В репозитории есть рабочий `config.yaml` владельца без токенов и паролей:
+он содержит адрес Paperless, локальные пути и правила документов. Для другой
+установки скопируйте `config.example.yaml` в `config.yaml` и настройте его перед запуском.
+Скрипт сохраняет существующий config.yaml. Оба загрузчика используют установленный
+Google Chrome с общим профилем и расширениями. Альтернативная ручная установка:
 
 ```bash
 python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install -e .
-python -m playwright install chromium
-cp config.example.yaml config.yaml
+.venv/bin/python -m pip install -e ./packages/paperless-import-common -e '.[dev]'
 ```
 
-Sous Windows, activez l’environnement virtuel avec :
+Задайте токен через переменную окружения:
 
-```powershell
-.venv\Scripts\Activate.ps1
+```bash
+export PAPERLESS_TOKEN='your-paperless-api-token'
 ```
 
-Modifiez ensuite `config.yaml` et indiquez l’URL de votre instance Paperless :
+В существующей локальной установке токен можно загрузить из исключённого
+из Git файла `setup-me.sh`, если вы создали его ранее:
+
+```bash
+source ./setup-me.sh
+```
+
+## Общий конфиг
+
+Один `config.yaml`, одна секция `paperless` и отдельные правила источников:
 
 ```yaml
 paperless:
   url: https://paperless.example.net
-```
+  token_env: PAPERLESS_TOKEN
+  index_cache: .state/paperless-index.json
 
-Créez un jeton API depuis le menu utilisateur de Paperless, dans **My
-Profile**, puis définissez-le uniquement dans le terminal courant :
+browser:
+  profile: .state/browser-chrome
+  cdp_url: http://127.0.0.1:9233
+  downloads_dir: .state/browser-downloads
 
-```bash
-export PAPERLESS_TOKEN='votre-jeton'
-```
+impots_particuliers:
+  download_dir: downloads/impots_particuliers
 
-Sous PowerShell :
+schwab:
+  login_url: https://schwab.com/nvidia
+  download_dir: downloads/schwab
 
-```powershell
-$env:PAPERLESS_TOKEN='votre-jeton'
-```
-
-Ne placez pas le jeton dans `config.yaml` et ne le publiez jamais dans le dépôt
-Git.
-
-### Taguer les nouveaux documents
-
-Les tags et le correspondant communs se définissent dans une règle finale avec
-une regex vide. Un `filename_pattern` vide correspond à tout nom de fichier :
-
-```yaml
 import:
-  normalized_dir: .state/normalized
-  rules:
-    - filename_pattern: ""
-      correspondent_name: Impots.gouv.fr
-      tags: [incoming]
+  schwab:
+    normalized_dir: .state/normalized
+    rules:
+      - filename_pattern: ''
+        correspondent_name: Charles Schwab
+        tags: [incoming]
+  impots_particuliers:
+    normalized_dir: .state/normalized
+    rules:
+      - filename_pattern: ''
+        correspondent_name: Impots.gouv.fr
+        tags: [incoming]
 ```
 
-Le tag et le correspondant doivent déjà exister dans Paperless. La recherche de
-leur nom ne tient pas compte de la casse. Les documents ignorés parce qu’ils
-existent déjà ne sont pas modifiés.
+Полный шаблон — [config.example.yaml](config.example.yaml). Отправители, теги и
+типы из правил должны существовать в Paperless. Все совпавшие правила добавляют
+теги; первый совпавший отправитель и тип имеют приоритет. Налоговая обработка
+названий и дат действует только для `impots_particuliers`; банковские названия,
+включая `(Corrected)`, сохраняются.
 
-Les métadonnées partagent une liste `rules` de règles regex.
-Toutes les règles correspondantes ajoutent leurs tags ; le type vient de la
-première règle correspondante qui définit `document_type`, et le correspondant
-de la première qui définit `correspondent_name`. La regex est
-recherchée dans n'importe quelle partie du nom, sans tenir compte de la casse :
+Документам Schwab со словом `Statement` в заголовке правило назначает существующий
+тип `Account statement`; теги при этом продолжают добавляться всеми совпавшими правилами.
 
-```yaml
-import:
-  rules:
-    - filename_pattern: 'Avis_de_taxes_foncieres'
-      document_type: "Avis d'impot"
-      tags: [impots, taxes-foncieres]
-      date: 01/05/$Y
-    - filename_pattern: 'Decla_en_ligne'
-      document_type: Declaration
-      tags: [impots, declaration]
-```
+У Schwab дата документа автоматически извлекается из списка EAC и сохраняется
+в поле `created` manifest. Она имеет приоритет над резервной датой из правил;
+специальное правило `date` для этого не требуется. В `import.schwab.rules`
+настроены дополнительные теги по исходному заголовку (`title_pattern`):
 
-Le champ facultatif `title_pattern` recherche une regex dans le titre d'origine.
-Lorsque `filename_pattern` et `title_pattern` sont tous deux présents, les deux doivent
-correspondre. Cela permet de distinguer des fichiers dont seule l'adresse du
-titre diffère.
+| Заголовок | Тег |
+|---|---|
+| Содержит `wire` | `wire` |
+| Налоговые формы `1042S`, `1042-S`, `1099`, `3921`, `3922`, `W-8BEN`, `W-9`, `Tax…` | `tax` |
+| Начинается с `ESPP Purchase Confirmation` | `purchase` |
+| Начинается с `Confirms` (источник Equity Award Center) | `sell` |
+| Начинается с `Year-end Statement` | `year-end statement` |
 
-Le champ facultatif `date` fournit une date de repli au format `DD/MM/$Y`, par
-exemple `01/05/$Y`. `$Y` est remplacé par l'année du document et Paperless reçoit
-`YYYY-MM-DD`. Une date exacte valide trouvée dans le titre reste toujours
-prioritaire ; la règle n'est utilisée qu'en son absence.
+Общее правило добавляет `incoming` и отправителя `Charles Schwab` ко всем
+банковским документам. Выписки и отчёты о начислении/удержании акций не получают
+тег покупки или продажи по одному лишь факту начисления/удержания.
 
-Le correspondant, les types de document et les tags doivent déjà exister dans Paperless.
-Ils s’appliquent aux nouveaux imports. Pour les appliquer une fois aux documents
-déjà identifiés par leur SHA-256 exact, sans téléverser à nouveau les PDF :
+Индекс Paperless и каталог нормализованных копий общие. По умолчанию отчёты
+раздельные: `.state/reports/schwab.json` и `.state/reports/impots_particuliers.json`.
+В секции `import.<source>` можно явно задать `report_path`.
 
-```yaml
-import:
-  update_existing_metadata: true
-```
+## Запуск
 
-La mise à jour terminée, cette option peut être remise à `false`.
-Les tags issus des règles correspondantes sont ajoutés aux tags déjà présents,
-sans les remplacer.
-
-## Utilisation
-
-Pour effectuer une synchronisation complète :
+Проверить оба архива без браузера и записи в Paperless:
 
 ```bash
-impots-paperless --config config.yaml sync
+.venv/bin/paperless-import --source all --dry-run import
 ```
 
-Pour afficher les actions prévues et leurs raisons sans téléversement,
-modification des métadonnées ou suppression dans Paperless :
+Загрузить документы выбранного источника локально:
 
 ```bash
-impots-paperless --config config.yaml --dry-run import
+.venv/bin/paperless-import --source impots_particuliers download
+.venv/bin/paperless-import --source schwab download
+.venv/bin/paperless-import --source schwab download --recent-days 120
 ```
 
-Chaque nom de document est affiché en jaune. Une correspondance exacte dans
-Paperless apparaît en gris, et une absence en couleur normale du terminal. Les
-valeurs de correspondant, type, date et tags sont accompagnées de leur règle ou
-source. Les valeurs appliquées sont en bleu vif ; `unset` reste sans couleur.
-`NO_COLOR=1` désactive ANSI et `FORCE_COLOR=1` le force lors d'une redirection.
-Une ligne cyan terminée par des points de suspension est affichée immédiatement
-avant les appels Paperless et normalisations potentiellement longs, sans ligne
-`done` supplémentaire.
-
-Avant la comparaison et l'import, chaque original local est normalisé. Les
-originaux restent dans `downloads/`; les copies canoniques sont mises en cache
-dans `.state/normalized/v1/`. Le SHA-256 est celui de la copie normalisée, et
-c'est cette même copie qui est envoyée à Paperless sous le nom de fichier
-d'origine. Les exécutions suivantes comparent donc les mêmes octets normalisés
-localement et dans Paperless.
-
-Les documents importés par une ancienne version sans normalisation n'auront pas
-le même SHA-256. Avant le premier import réel, vérifiez-les avec
-`delete-imported-by-name` et supprimez les anciennes copies confirmées afin de
-ne pas conserver les deux versions dans Paperless.
-
-`sync --dry-run` réutilise le fichier `downloads/manifest.json` sans ouvrir le
-navigateur. Le cache SHA-256 local peut être actualisé.
-
-Dans la fenêtre Chromium qui s’ouvre, connectez-vous à impots.gouv.fr et
-saisissez le code de sécurité à six chiffres directement sur le site. Aucune
-autre information d’authentification ne doit être saisie dans le terminal.
-
-Les étapes peuvent également être exécutées séparément :
+Другие команды:
 
 ```bash
-# Télécharger les PDF depuis impots.gouv.fr
-impots-paperless --config config.yaml download
-
-# Construire ou reprendre l’index SHA-256 de Paperless
-impots-paperless --config config.yaml paperless-index
-
-# Importer uniquement les PDF absents de Paperless
-impots-paperless --config config.yaml import
+.venv/bin/paperless-import --source schwab login
+.venv/bin/paperless-import --source schwab scan
+.venv/bin/paperless-import --source schwab verify
+.venv/bin/paperless-import --source schwab status
+.venv/bin/paperless-import paperless-index
 ```
 
-Fichiers générés :
-
-- `downloads/` : PDF originaux et fichier `manifest.json` ;
-- `paperless-index.json` : cache local des empreintes des originaux Paperless ;
-- `sync-report.json` : rapport contenant les résultats `imported`, `skipped`
-  et `failure`.
-
-Avant l'import, le préfixe technique `Visualiser` (ou `Visualiser PDF`) ainsi
-que tous les fragments entre parenthèses sont retirés du titre, puis les espaces
-superflus sont normalisés.
-Si le titre contient un fragment tel que `(le 14/05/2023, à 12:54)`, la date
-`2023-05-14` est transmise à Paperless comme date du document (`created`). Une
-date absente ou invalide est simplement ignorée.
-
-L’index Paperless est enregistré régulièrement. Une indexation interrompue
-peut donc être reprise sans recommencer depuis le premier document.
-
-Les exécutions répétées sont sûres : la déduplication compare le contenu exact
-des fichiers, et non uniquement leur nom.
-
-## Paperless toolbox
-
-L’installation fournit également la commande `paperless-toolbox`. Pour trouver
-les groupes d’originaux strictement identiques d’après leur SHA-256 :
+Реальная отправка файлов:
 
 ```bash
-paperless-toolbox --config config.yaml duplicates
+.venv/bin/paperless-import --source schwab import
+.venv/bin/paperless-import --source impots_particuliers import
 ```
 
-Pour trouver rapidement les documents ayant le même nom de fichier original
-(sans tenir compte de la casse) :
+`sync` выполняет download → import. `--dry-run sync` использует существующие
+manifest, без браузера; фильтры дат нужно применить отдельным download.
+`--source all` доступен для общих команд download/import/sync и выполняет
+источники последовательно, с остановкой при ошибке. Опции и конфигурации
+проверяются для обоих источников до начала выполнения. Операции нескольких
+источников не являются одной транзакцией Paperless.
+
+## Общий вход через Chrome
+
+Используется обычный Chrome с выделенным профилем, затем подключается Playwright.
+Прямой запуск браузера через Playwright в проверенном кабинете давал отказ;
+обычный запуск с последующим подключением позволил пройти вход и MFA.
+Пароль и MFA вводятся только на сайте Schwab/в мобильном приложении.
+Если программа не может запустить Chrome из среды macOS, команда для Terminal:
 
 ```bash
-paperless-toolbox --config config.yaml duplicates-by-name
+'/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' \
+  --user-data-dir="$PWD/.state/browser-chrome" \
+  --remote-debugging-address=127.0.0.1 --remote-debugging-port=9233 \
+  https://schwab.com/nvidia
 ```
 
-Un nom identique signale seulement un doublon potentiel. Utilisez `duplicates`
-pour confirmer que le contenu des fichiers est strictement identique.
+Путь `--user-data-dir` должен совпадать с browser.profile из вашего config.yaml.
+При объединении рабочей установки профиль оставлен по прежнему пути в
+`../schwab/.state/`, чтобы не перемещать открытый браузер. Порт управления
+должен быть доступен только на 127.0.0.1. Закройте отдельное окно после работы,
+если оно больше не нужно. Оба источника используют этот профиль; Bitwarden
+устанавливается и разблокируется в нём вручную. Подробнее —
+[общий Chrome и Bitwarden](docs/shared-browser.md).
 
-Pour rechercher les documents Paperless dont `original_file_name` correspond
-au nom d'un fichier local présent dans `downloads/manifest.json`, affichez
-d'abord le plan :
+Неудачное скачивание Schwab сохраняется отдельно в `manifest.incomplete.json`.
+Последний завершённый архив остаётся доступен для `import` с предупреждением;
+`sync` при ошибке скачивания останавливается до импорта.
+
+Нормализация PDF версии v2 также устраняет случайные префиксы имён встроенных
+шрифтов. Для старых документов Paperless проверяются нормализованные оригиналы:
+совпадение имени выбирает кандидата, а дубликат подтверждается точным совпадением
+нормализованного содержимого. При разных байтах сравнивается структура PDF:
+номера объектов и упаковка потоков игнорируются, а содержимое потоков, шрифты,
+поля форм и порядок страниц должны совпасть. Исходные и нормализованные копии
+при таком сравнении не переписываются.
+
+В `paperless-import-common` есть профили сравнения типов документов. Для ASDIR
+(`Avis de situation déclarative`) на первой странице игнорируются распознанная строка
+`Date de téléchargement` и содержимое 2D-DOC. Всё остальное, включая суммы,
+дату подачи, шрифты, изображения и остальные страницы, должно совпасть.
+Правило действует только когда оба документа распознаны как ASDIR; оригиналы
+и сохранённые нормализованные PDF не меняются. Причина такого совпадения
+показывается в выводе и отчёте. Профиль выбирается по типу документа независимо
+от источника; его используют общий импорт и `paperless-toolbox duplicates-normalized`.
+Для остальных документов сохраняется строгое сравнение.
+
+## Совместимость и данные
+
+При текущем объединении PDF и manifest не перемещались. Налоговый архив остаётся
+в `downloads/`, банковский — в `../schwab/downloads/`; это явно указано в общем
+конфиге. Нормализованные копии объединены в `.state/normalized` с проверкой
+конфликтов по содержимому. Старый путь `../impot-paperless-sync` является ссылкой
+на этот проект; `../schwab/config.yaml` ссылается на общий конфиг, старые команды
+работают с теми же исходниками.
+
+Старые плоские конфиги `import.rules` поддерживаются для отдельных источников.
+В новом конфиге нельзя смешивать плоские настройки с `import.<source>`.
+Отсутствующая секция выбранного источника вызывает ошибку, а не применение
+чужих правил. Для manifest-зависимой команды toolbox укажите источник:
 
 ```bash
-paperless-toolbox --config config.yaml delete-imported-by-name
+paperless-toolbox --config config.yaml --source schwab delete-imported-by-name
 ```
 
-Ajoutez `--apply` pour demander une confirmation par groupe de nom avant toute
-suppression. Les choix proposés sont `y` (ce groupe), `n` (ignorer), `a` (ce
-groupe et tous les suivants) et `q` (arrêter) :
+Без `--apply` это только план. Удаление никогда не вызывается из sync.
+Dry-run импортёров дополнительно блокирует запросы записи к Paperless;
+локальные кэши и отчёты при этом могут обновляться.
+
+## Проверки
 
 ```bash
-paperless-toolbox --config config.yaml delete-imported-by-name --apply
+.venv/bin/python -m pytest -q tests packages/paperless-import-common/tests
 ```
 
-Le rapport est écrit dans `delete-by-name-report.json`. Le mode global
-`--dry-run` ne supprime jamais rien, même avec `--apply`.
-
-Pour comparer des copies PDF débarrassées de leurs métadonnées et réécrites de
-façon canonique :
-
-```bash
-paperless-toolbox --config config.yaml duplicates-normalized
-```
-
-Les candidats partagent le même `original_file_name` ou le même texte normalisé.
-Les originaux ne sont jamais modifiés. Les copies peuvent être conservées pour
-inspection avec `--keep-normalized .state/normalized-pdfs`.
-
-Pour afficher le NRA (`archive_serial_number`) maximal dans chaque tranche de
-1000 numéros :
-
-```bash
-paperless-toolbox --config config.yaml nra-max
-```
-
-Toutes les commandes de cette section sont en lecture seule, sauf l'exécution
-explicitement confirmée de `delete-imported-by-name --apply`.
-
-## Limites importantes
-
-- Il s’agit d’une automatisation du navigateur, car aucune API publique ne permet
-  de télécharger les documents de l’espace particulier. Une modification de
-  la structure du site impots.gouv.fr peut nécessiter une mise à jour de
-  l’outil.
-- « Tous les documents » désigne les PDF accessibles dans la rubrique
-  `Documents` du compte. Les paiements, la messagerie sécurisée et les
-  informations sur les biens immobiliers se trouvent dans d’autres rubriques
-  et ne sont pas téléchargés.
-- Lors de la première indexation exacte, l’outil télécharge chaque original
-  depuis l’API Paperless afin de calculer son SHA-256. Les exécutions suivantes
-  utilisent le cache tant que le document n’a pas été modifié.
-- Certaines installations Paperless situées derrière un reverse proxy
-  produisent des liens de pagination en `http://` alors que l’instance utilise
-  HTTPS. L’outil normalise automatiquement ces liens avec l’URL configurée.
-- Avec un certificat HTTPS privé, il est préférable d’installer l’autorité de
-  certification racine sur la machine. N’utilisez `verify_tls = false` que
-  dans un réseau local de confiance.
+Исторические описания источников сохранены в `docs/impots` и `docs/schwab`;
+актуальные настройки и команды приведены здесь.

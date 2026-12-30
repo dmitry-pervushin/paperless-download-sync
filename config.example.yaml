@@ -1,45 +1,88 @@
-impots:
-  # Visible browser profile. It keeps the authenticated session locally.
-  browser_profile: .state/impots-browser
-  download_dir: downloads
-  headless: false
-  login_timeout_seconds: 900
-
+# Schwab document dates come from its document list (created in the manifest), ahead of fallback date rules.
 paperless:
-  # Example: https://paperless.example.net
-  url: http://localhost:8000
-  # Never put the token here. Export PAPERLESS_TOKEN instead.
+  url: https://paperless.example.net
   token_env: PAPERLESS_TOKEN
   verify_tls: true
-  index_cache: paperless-index.json
+  index_cache: .state/paperless-index.json
   request_timeout_seconds: 120
-
+browser:
+  profile: .state/browser-chrome
+  cdp_url: http://127.0.0.1:9233
+  chrome_executable: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+  downloads_dir: .state/browser-downloads
+  timeout_seconds: 45
+  headless: false
+impots_particuliers:
+  download_dir: downloads/impots_particuliers
+  login_timeout_seconds: 900
+schwab:
+  login_url: https://schwab.com/nvidia
+  statements_url: https://client.schwab.com/retail/accounts/statements/
+  download_dir: downloads/schwab
+  catalog: .state/schwab/catalog.sqlite3
+  date_range_label: Last 10 years
+  categories: []
+  login_timeout_seconds: 900
+  timeout_seconds: 45
+  max_pages: 1000
 import:
-  # Originals stay in downloads/. Canonical copies uploaded to Paperless are cached here.
-  normalized_dir: .state/normalized
-  # Numeric global IDs remain available when needed.
-  tag_ids: []
-  correspondent_id: 0
-  document_type_id: 0
-  # Opt in to updating correspondent/type and adding tags on exact documents
-  # already in Paperless. Existing tags are preserved.
-  update_existing_metadata: false
-  wait_for_tasks: true
-  task_timeout_seconds: 600
-
-  # All matching rules add their tags. The first matching rule that specifies
-  # document_type selects the type. Optional title_pattern must also match the
-  # original title. Names must already exist in Paperless.
-  rules:
-    - filename_pattern: 'Avis_de_taxes_foncieres'
-      document_type: "Avis d'impot"
-      tags: [impots, taxes-foncieres]
-      # Used only when the title contains no valid exact date.
+  schwab:
+    normalized_dir: .state/normalized
+    update_existing_metadata: false
+    wait_for_tasks: true
+    task_timeout_seconds: 600
+    rules:
+    - filename_pattern: ''
+      title_pattern: \bStatement\b
+      document_type: Account statement
+    - filename_pattern: ''
+      title_pattern: \bwire\b
+      tags:
+      - wire
+    - filename_pattern: ''
+      title_pattern: ^(?:Form\s+)?(?:1042[- ]?S\b|1099(?:[- ]?[A-Z]+)?\b|392[12]\b|W[-
+        ]?8BEN\b|W[- ]?9\b|Tax\b)
+      tags:
+      - tax
+    - filename_pattern: ''
+      title_pattern: ^ESPP Purchase Confirmation\b
+      tags:
+      - purchase
+    - filename_pattern: ''
+      title_pattern: ^Confirms\b
+      tags:
+      - sell
+    - filename_pattern: ''
+      title_pattern: ^Year[- ]end Statement\b
+      tags:
+      - year-end statement
+    - filename_pattern: ''
+      correspondent_name: Charles Schwab
+      tags:
+      - incoming
+    report_path: .state/reports/schwab.json
+  impots_particuliers:
+    normalized_dir: .state/normalized
+    tag_ids: []
+    correspondent_id: 0
+    document_type_id: 0
+    update_existing_metadata: false
+    wait_for_tasks: true
+    task_timeout_seconds: 600
+    rules:
+    - filename_pattern: Avis_de_taxes_foncieres
+      document_type: Avis d'impot
+      tags:
+      - impots
+      - taxes-foncieres
       date: 01/05/$Y
-    - filename_pattern: 'Decla_en_ligne'
+    - filename_pattern: Decla_en_ligne
       document_type: Declaration
-      tags: [impots, declaration]
-    # An empty regular expression matches every filename. Keep it last.
-    - filename_pattern: ""
+      tags:
+      - impots
+      - declaration
+    - filename_pattern: ''
       correspondent_name: Impots.gouv.fr
-      tags: [incoming]
+      tags:
+      - incoming
+    report_path: .state/reports/impots_particuliers.json

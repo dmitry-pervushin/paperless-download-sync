@@ -21,8 +21,10 @@ from playwright.sync_api import (
     Locator,
     Page,
     TimeoutError as PlaywrightTimeoutError,
-    sync_playwright,
 )
+
+from paperless_import_common.browser import ChromeConfig, chrome_page
+from paperless_import_common.console import download_progress
 
 from .config import ImpotsConfig
 from .files import is_pdf, safe_filename, unique_path
@@ -427,71 +429,69 @@ def download_all(
     by_source_url = {item.source_url: item for item in by_hash.values()}
     documents = list(by_hash.values())
 
-    with sync_playwright() as playwright:
-        context = playwright.chromium.launch_persistent_context(
-            str(config.browser_profile),
-            headless=config.headless,
-            accept_downloads=True,
-        )
-        try:
-            page = context.pages[0] if context.pages else context.new_page()
+    browser = config.browser or ChromeConfig(
+        profile=config.browser_profile,
+        downloads_dir=config.browser_profile.parent / "browser-downloads",
+        headless=config.headless,
+    )
+    with chrome_page(browser, hosts=("impots.gouv.fr",), login_url=LOGIN_URL) as page:
+        context = page.context
+        if not _is_logged_in(page):
             page.goto(LOGIN_URL, wait_until="domcontentloaded")
-            _wait_for_login(page, config.login_timeout_seconds)
-            _open_documents(page)
-            candidates = _discover(page, config.browser_profile)
-            if not candidates:
-                diagnostic_dir = _write_diagnostics(page, config.browser_profile)
-                raise RuntimeError(
-                    "No document links were found. The site layout may have changed. "
-                    f"Local diagnostics were saved in {diagnostic_dir}."
-                )
-            print(f"Found {len(candidates)} candidate document links.")
-            if diagnostics_only:
-                diagnostic_dir = _write_diagnostics(page, config.browser_profile)
-                print(f"Local diagnostics: {diagnostic_dir}")
-                return documents
-            downloaded_pdf_count = 0
-            for number, candidate in enumerate(candidates, 1):
-                if candidate.url in by_source_url:
-                    downloaded_pdf_count += 1
-                    print(f"[{number}/{len(candidates)}] already downloaded")
-                    continue
-                try:
-                    fetched = _fetch_pdf(context, candidate)
-                except PlaywrightTimeoutError:
-                    print(f"Warning: timeout for {candidate.title}")
-                    continue
-                except Exception as exc:
-                    print(f"Warning: could not fetch {candidate.title}: {exc}")
-                    continue
-                if fetched is None:
-                    print(f"Warning: link did not return a PDF: {candidate.title}")
-                    continue
-                data, headers = fetched
-                digest = hashlib.sha256(data).hexdigest()
-                if digest in by_hash:
-                    downloaded_pdf_count += 1
-                    print(f"[{number}/{len(candidates)}] already downloaded")
-                    continue
-                filename = _filename(candidate, headers)
-                target = unique_path(config.download_dir, filename, digest)
-                target.write_bytes(data)
-                item = DownloadedDocument.create(
-                    target, digest, candidate.url, candidate.title, candidate.year
-                )
-                by_hash[digest] = item
-                by_source_url[candidate.url] = item
-                documents.append(item)
+        _wait_for_login(page, config.login_timeout_seconds)
+        _open_documents(page)
+        candidates = _discover(page, config.browser_profile)
+        if not candidates:
+            diagnostic_dir = _write_diagnostics(page, config.browser_profile)
+            raise RuntimeError(
+                "No document links were found. The site layout may have changed. "
+                f"Local diagnostics were saved in {diagnostic_dir}."
+            )
+        print(f"Found {len(candidates)} candidate document links.")
+        if diagnostics_only:
+            diagnostic_dir = _write_diagnostics(page, config.browser_profile)
+            print(f"Local diagnostics: {diagnostic_dir}")
+            return documents
+        downloaded_pdf_count = 0
+        for number, candidate in enumerate(candidates, 1):
+            if candidate.url in by_source_url:
                 downloaded_pdf_count += 1
-                write_download_manifest(manifest_path, documents)
-                print(f"[{number}/{len(candidates)}] saved {target.name}")
-            if downloaded_pdf_count == 0:
-                diagnostic_dir = _write_diagnostics(page, config.browser_profile)
-                raise RuntimeError(
-                    "Document links were detected, but none returned a PDF. "
-                    f"Local diagnostics were saved in {diagnostic_dir}."
-                )
-        finally:
-            context.close()
+                download_progress(number, len(candidates), candidate.title, "already downloaded")
+                continue
+            try:
+                fetched = _fetch_pdf(context, candidate)
+            except PlaywrightTimeoutError:
+                download_progress(number, len(candidates), candidate.title, "failed (timeout)")
+                continue
+            except Exception as exc:
+                download_progress(number, len(candidates), candidate.title, f"failed: {exc}")
+                continue
+            if fetched is None:
+                download_progress(number, len(candidates), candidate.title, "skipped (no PDF returned)")
+                continue
+            data, headers = fetched
+            digest = hashlib.sha256(data).hexdigest()
+            if digest in by_hash:
+                downloaded_pdf_count += 1
+                download_progress(number, len(candidates), candidate.title, "already downloaded")
+                continue
+            filename = _filename(candidate, headers)
+            target = unique_path(config.download_dir, filename, digest)
+            target.write_bytes(data)
+            item = DownloadedDocument.create(
+                target, digest, candidate.url, candidate.title, candidate.year
+            )
+            by_hash[digest] = item
+            by_source_url[candidate.url] = item
+            documents.append(item)
+            downloaded_pdf_count += 1
+            write_download_manifest(manifest_path, documents)
+            download_progress(number, len(candidates), candidate.title, "saved")
+        if downloaded_pdf_count == 0:
+            diagnostic_dir = _write_diagnostics(page, config.browser_profile)
+            raise RuntimeError(
+                "Document links were detected, but none returned a PDF. "
+                f"Local diagnostics were saved in {diagnostic_dir}."
+            )
     write_download_manifest(manifest_path, documents)
     return documents

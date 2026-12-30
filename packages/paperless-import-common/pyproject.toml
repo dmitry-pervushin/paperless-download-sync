@@ -1,0 +1,27 @@
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[project]
+name = "paperless-import-common"
+version = "0.1.0"
+description = "Shared Paperless client and toolbox"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = ["httpx>=0.27,<1", "PyYAML>=6,<7", "pikepdf>=10.13,<11"]
+
+[project.optional-dependencies]
+dev = ["pytest>=8,<9"]
+
+[project.urls]
+Repository = "https://github.com/dmitry-pervushin/paperless-download-sync"
+
+[project.scripts]
+paperless-toolbox = "paperless_import_common.cli:main"
+pdf-cleanup = "paperless_import_common.cleanup_cli:main"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/paperless_import_common"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

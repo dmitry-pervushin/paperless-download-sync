@@ -8,13 +8,14 @@ install_dev=false
 
 usage() {
     cat <<'EOF'
-Usage: ./setup-venv.sh [--recreate] [--dev]
+Usage: ./setup-venv.sh [--recreate] [--dev] [--skip-browser]
 
-Creates .venv with Python 3.11+ and installs impots-paperless-sync.
+Creates .venv with Python 3.11+ and installs paperless-import.
 
 Options:
   --recreate  Remove the existing .venv before creating it again.
   --dev       Install development dependencies, including pytest.
+  --skip-browser  Compatibility option; both sources use installed Google Chrome.
   -h, --help  Show this help.
 
 Set PYTHON_BIN to select a particular interpreter, for example:
@@ -26,6 +27,9 @@ while (($#)); do
     case "$1" in
         --recreate)
             recreate=true
+            ;;
+        --skip-browser)
+            :
             ;;
         --dev)
             install_dev=true
@@ -92,12 +96,22 @@ fi
 
 venv_python="$venv_dir/bin/python"
 "$venv_python" -m pip install --upgrade pip
+common_dir="${PAPERLESS_IMPORT_COMMON_DIR:-${PAPERLESS_COMMON_DIR:-$project_dir/packages/paperless-import-common}}"
+if [[ ! -f "$common_dir/pyproject.toml" ]]; then
+    echo "Expected packages/paperless-import-common in this checkout." >&2
+    echo "Set PAPERLESS_IMPORT_COMMON_DIR to override its path." >&2
+    exit 1
+fi
+"$venv_python" -m pip install -e "$common_dir"
 if [[ "$install_dev" == true ]]; then
     "$venv_python" -m pip install -e "$project_dir[dev]"
 else
     "$venv_python" -m pip install -e "$project_dir"
 fi
-"$venv_python" -m playwright install chromium
+# The old impots distribution also owned paperless-toolbox. Its uninstall can
+# remove the newly installed shared launcher; restore its single new owner last.
+"$venv_python" -m pip install --no-deps --force-reinstall -e "$common_dir"
+echo "Both sources use installed Google Chrome; no bundled browser download is needed."
 
 if [[ ! -e "$project_dir/config.yaml" ]]; then
     cp "$project_dir/config.example.yaml" "$project_dir/config.yaml"
@@ -109,4 +123,4 @@ echo "Ready. Activate the environment with:"
 echo "  source '$venv_dir/bin/activate'"
 echo
 echo "Then export PAPERLESS_TOKEN and run:"
-echo "  paperless-toolbox --config '$project_dir/config.yaml' --dry-run import"
+echo "  paperless-import --source all --config '$project_dir/config.yaml' --dry-run import"

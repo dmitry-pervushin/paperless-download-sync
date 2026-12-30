@@ -1,0 +1,136 @@
+# Schwab document dates come from its document list (created in the manifest), ahead of fallback date rules.
+paperless:
+  url: https://papers.dimka.fr
+  token_env: PAPERLESS_TOKEN
+  verify_tls: true
+  index_cache: .state/paperless-index.json
+  request_timeout_seconds: 120
+browser:
+  profile: /Users/dpervushin/P/home/schwab/.state/schwab-browser-cdp
+  cdp_url: http://127.0.0.1:9233
+  chrome_executable: /Applications/Google Chrome.app/Contents/MacOS/Google Chrome
+  downloads_dir: .state/browser-downloads
+  timeout_seconds: 45
+  headless: false
+impots_particuliers:
+  download_dir: downloads
+  login_timeout_seconds: 900
+schwab:
+  login_url: https://schwab.com/nvidia
+  statements_url: https://client.schwab.com/retail/accounts/statements/
+  download_dir: /Users/dpervushin/P/home/schwab/downloads
+  catalog: /Users/dpervushin/P/home/schwab/.state/catalog.sqlite3
+  date_range_label: Last 10 years
+  categories: []
+  login_timeout_seconds: 900
+  timeout_seconds: 45
+  max_pages: 1000
+import:
+  impots_particuliers:
+    normalized_dir: .state/normalized
+    update_existing_metadata: false
+    wait_for_tasks: true
+    task_timeout_seconds: 600
+    rules:
+    - filename_pattern: Accuse_de_reception_
+      document_type: Accuse de reception
+      tags:
+      - declaration
+      - confirmation
+    - filename_pattern: Avis_de_taxes_foncieres
+      document_type: Avis d'impot
+      tags:
+      - avis
+      - taxe fonciere
+    - filename_pattern: Avis_de_taxe(?:s)?_d_habitation
+      document_type: Avis d'impot
+      tags:
+      - avis
+      - taxe d'habitation
+    - filename_pattern: Avis_de_taxes_foncieres
+      title_pattern: RUE DESIREE CLARY
+      tags:
+      - Villa Clary
+    - filename_pattern: Avis_de_taxes_foncieres
+      title_pattern: (?:AV|AVENUE) DE GRASSE
+      tags:
+      - L'Oasis
+    - filename_pattern: ''
+      title_pattern: GARI?OUMI?OU
+      tags:
+      - VL
+    - filename_pattern: Avis_d_impot_
+      document_type: Avis d'impot
+      tags:
+      - avis
+      - impot sur le revenu
+    - filename_pattern: Avis_de_situation_declarative_
+      document_type: Avis d'impot
+      tags:
+      - avis de situation
+      - impot sur le revenu
+    - filename_pattern: Declaration_en_ligne_des_revenus
+      tags:
+      - C2042
+    - filename_pattern: revenus_fonciers
+      tags:
+      - revenus fonciers
+      - C2044
+      - LMNP
+    - filename_pattern: encaisses_a_l_etranger
+      tags:
+      - revenus etrangers
+      - C2047
+    - filename_pattern: d_un_compte_ou_d_une_assurance_vie_hors_de_France
+      tags:
+      - comptes etrangers
+      - C3916
+    - filename_pattern: des_plus_ou_moins_values
+      tags:
+      - plus-values
+      - C2074
+    - filename_pattern: (?:Decla|Declaration)_en_ligne
+      document_type: Declaration
+      tags:
+      - declaration
+    - filename_pattern: ''
+      correspondent_name: Direction des finances
+      tags:
+      - incoming
+      date: 01/05/$Y
+    report_path: .state/reports/impots_particuliers.json
+  schwab:
+    normalized_dir: .state/normalized
+    update_existing_metadata: false
+    wait_for_tasks: true
+    task_timeout_seconds: 600
+    rules:
+    - filename_pattern: ''
+      title_pattern: \bStatement\b
+      document_type: Account statement
+    - filename_pattern: ''
+      title_pattern: \bwire\b
+      tags:
+      - wire
+    - filename_pattern: ''
+      title_pattern: ^(?:Form\s+)?(?:1042[- ]?S\b|1099(?:[- ]?[A-Z]+)?\b|392[12]\b|W[-
+        ]?8BEN\b|W[- ]?9\b|Tax\b)
+      tags:
+      - tax
+    - filename_pattern: ''
+      title_pattern: ^ESPP Purchase Confirmation\b
+      tags:
+      - purchase
+    - filename_pattern: ''
+      title_pattern: ^Confirms\b
+      tags:
+      - sell
+    - filename_pattern: ''
+      title_pattern: ^Year[- ]end Statement\b
+      tags:
+      - year-end statement
+    - filename_pattern: ''
+      tags:
+      - incoming
+      correspondent_name: Charles Schwab
+    report_path: .state/reports/schwab.json

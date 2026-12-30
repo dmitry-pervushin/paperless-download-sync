@@ -1,28 +1,20 @@
 from __future__ import annotations
 
 import argparse
+import os
 import sys
-import tempfile
-from collections.abc import Iterable
 from pathlib import Path
-from typing import Any
+
+from paperless_import_common.cli import (
+    main as toolbox_main,
+    _matches_by_filename,
+    _confirm_filename_deletion,
+)
 
 from .config import load_config
-from .console import progress
 from .downloader import download_all
 from .manifest import load_download_manifest
-from .paperless import (
-    PaperlessClient,
-    build_exact_index,
-    documents_matching_original_filenames,
-    find_exact_duplicates,
-    find_normalized_duplicates,
-    find_original_filename_duplicates,
-    import_missing,
-    max_archive_serial_numbers,
-    write_deletion_report,
-    write_sync_report,
-)
+from .paperless import PaperlessClient, import_missing, write_sync_report
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -102,49 +94,11 @@ def _manifest(config_path: Path) -> list:
     return documents
 
 
-def _matches_by_filename(
-    local_names: Iterable[str], matches: Iterable[dict[str, Any]]
-) -> list[tuple[str, list[dict[str, Any]]]]:
-    matches_by_name: dict[str, list[dict[str, Any]]] = {}
-    for document in matches:
-        key = str(document.get("original_file_name") or "").strip().casefold()
-        matches_by_name.setdefault(key, []).append(document)
-    result: list[tuple[str, list[dict[str, Any]]]] = []
-    seen: set[str] = set()
-    for filename in local_names:
-        key = filename.strip().casefold()
-        if not key or key in seen:
-            continue
-        seen.add(key)
-        if key in matches_by_name:
-            result.append((filename, matches_by_name[key]))
-    return result
-
-
-def _confirm_filename_deletion(filename: str, document_ids: list[int]) -> str:
-    ids = ", ".join(str(value) for value in document_ids)
-    while True:
-        try:
-            answer = input(
-                f"Delete {len(document_ids)} Paperless document(s) matching "
-                f"{filename!r} (IDs: {ids})? [y/N/a/q] "
-            ).strip().casefold()
-        except EOFError:
-            print("No interactive input available; deletion declined.")
-            return "no"
-        if answer in ("", "n", "no"):
-            return "no"
-        if answer in ("y", "yes"):
-            return "yes"
-        if answer in ("a", "all"):
-            return "all"
-        if answer in ("q", "quit"):
-            return "quit"
-        print("Please answer y (yes), n (no), a (all remaining), or q (quit).")
-
-
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
+    if args.command in {"paperless-index", "duplicates", "duplicates-by-name", "duplicates-normalized", "delete-imported-by-name", "nra-max"}:
+        forwarded = list(argv) if argv is not None else sys.argv[1:]
+        return toolbox_main(["--source", "impots_particuliers", *forwarded])
     try:
         config = load_config(args.config)
         manifest_path = config.impots.download_dir / "manifest.json"
@@ -163,190 +117,6 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             print(f"Done: {len(documents)} unique PDFs in {config.impots.download_dir}")
             return 0
-        if args.command == "paperless-index":
-            with PaperlessClient(config.paperless) as client:
-                client.check()
-                index = build_exact_index(client, config.paperless.index_cache)
-            print(f"Done: {len(index)} unique hashes indexed")
-            return 0
-        if args.command == "duplicates":
-            with PaperlessClient(config.paperless) as client:
-                client.check()
-                groups = find_exact_duplicates(
-                    client, config.paperless.index_cache
-                )
-            if not groups:
-                print("No exact duplicate originals found.")
-            else:
-                print(
-                    f"Found {len(groups)} exact duplicate group(s):"
-                )
-                for group in groups:
-                    ids = ", ".join(str(value) for value in group.document_ids)
-                    print(f"{group.sha256}  document IDs: {ids}")
-            return 0
-        if args.command == "duplicates-by-name":
-            with PaperlessClient(config.paperless) as client:
-                client.check()
-                progress("Fetching Paperless documents and original filenames")
-                groups = find_original_filename_duplicates(
-                    client.iter_documents()
-                )
-            if not groups:
-                print("No duplicate original filenames found.")
-            else:
-                print(
-                    f"Found {len(groups)} duplicate original filename group(s):"
-                )
-                for group in groups:
-                    ids = ", ".join(str(value) for value in group.document_ids)
-                    print(f"{group.original_file_name!r}  document IDs: {ids}")
-            return 0
-        if args.command == "duplicates-normalized":
-            with tempfile.TemporaryDirectory(
-                prefix="paperless-toolbox-sources-"
-            ) as source_temp, tempfile.TemporaryDirectory(
-                prefix="paperless-toolbox-normalized-"
-            ) as normalized_temp:
-                normalized_dir = (
-                    Path(args.keep_normalized).expanduser().resolve()
-                    if args.keep_normalized
-                    else Path(normalized_temp)
-                )
-                with PaperlessClient(config.paperless) as client:
-                    client.check()
-                    report = find_normalized_duplicates(
-                        client,
-                        normalized_dir=normalized_dir,
-                        source_dir=Path(source_temp),
-                    )
-            print(
-                f"Compared {report.candidate_documents} document(s) in "
-                f"{report.candidate_groups} candidate group(s)."
-            )
-            if not report.duplicate_groups:
-                print("No matching normalized PDF copies found.")
-            else:
-                print(
-                    f"Found {len(report.duplicate_groups)} normalized "
-                    "duplicate group(s):"
-                )
-                for group in report.duplicate_groups:
-                    ids = ", ".join(str(value) for value in group.document_ids)
-                    names = " | ".join(group.original_file_names)
-                    print(f"{group.sha256}  document IDs: {ids}  names: {names!r}")
-            for failure in report.failures:
-                print(f"Normalization failed: {failure}", file=sys.stderr)
-            if args.keep_normalized:
-                print(f"Normalized copies: {normalized_dir}")
-            return 2 if report.failures else 0
-        if args.command == "delete-imported-by-name":
-            local_documents = _manifest(manifest_path)
-            existing_local_documents = [
-                document for document in local_documents if Path(document.path).is_file()
-            ]
-            missing_count = len(local_documents) - len(existing_local_documents)
-            local_names = [
-                Path(document.path).name for document in existing_local_documents
-            ]
-            if missing_count:
-                print(
-                    f"Ignoring {missing_count} manifest entries whose local file "
-                    "is missing."
-                )
-            with PaperlessClient(config.paperless) as client:
-                client.check()
-                progress("Fetching Paperless documents and original filenames")
-                matches = documents_matching_original_filenames(
-                    client.iter_documents(), local_names
-                )
-                groups = _matches_by_filename(local_names, matches)
-                print(
-                    f"Matched {len(matches)} Paperless document(s) against "
-                    f"{len(set(name.casefold() for name in local_names))} "
-                    "local filename(s)."
-                )
-                deleted_ids: list[int] = []
-                declined_ids: list[int] = []
-                failures: list[str] = []
-                apply_deletions = args.apply and not args.dry_run
-                approve_remaining = False
-                for group_number, (filename, documents_for_name) in enumerate(groups):
-                    print(f"\nLocal file: {filename!r}")
-                    for document in documents_for_name:
-                        print(
-                            f"  Paperless {document['id']}: "
-                            f"{document.get('original_file_name')!r}  "
-                            f"title={document.get('title')!r}"
-                        )
-                    document_ids = [
-                        int(document["id"]) for document in documents_for_name
-                    ]
-                    if not apply_deletions:
-                        declined_ids.extend(document_ids)
-                        continue
-                    decision = (
-                        "yes"
-                        if approve_remaining
-                        else _confirm_filename_deletion(filename, document_ids)
-                    )
-                    if decision == "quit":
-                        declined_ids.extend(document_ids)
-                        declined_ids.extend(
-                            int(document["id"])
-                            for _, remaining_documents in groups[group_number + 1 :]
-                            for document in remaining_documents
-                        )
-                        break
-                    if decision == "no":
-                        declined_ids.extend(document_ids)
-                        continue
-                    if decision == "all":
-                        approve_remaining = True
-                    for document_id in document_ids:
-                        try:
-                            client.delete_document(document_id)
-                            deleted_ids.append(document_id)
-                            print(f"Deleted Paperless document {document_id}")
-                        except Exception as exc:
-                            failures.append(f"document {document_id}: {exc}")
-                            print(
-                                f"Deletion failed for document {document_id}: {exc}",
-                                file=sys.stderr,
-                            )
-            report_path = Path(args.report).expanduser()
-            if not report_path.is_absolute():
-                report_path = config.base_dir / report_path
-            write_deletion_report(
-                report_path,
-                matches,
-                deleted_ids,
-                failures,
-                applied=apply_deletions,
-                declined_ids=declined_ids,
-            )
-            if not apply_deletions:
-                print(
-                    "Preview only. Re-run with --apply to confirm each filename "
-                    "group before deletion."
-                )
-            print(f"Report: {report_path.resolve()}")
-            return 2 if failures else 0
-        if args.command == "nra-max":
-            with PaperlessClient(config.paperless) as client:
-                client.check()
-                progress("Fetching Paperless documents and archive serial numbers")
-                maxima = max_archive_serial_numbers(client.iter_documents())
-            if not maxima:
-                print("No archive serial numbers found.")
-            else:
-                for item in maxima:
-                    print(
-                        f"{item.range_start:04d}-{item.range_end:04d}: "
-                        f"{item.archive_serial_number} "
-                        f"(document {item.document_id}: {item.title})"
-                    )
-            return 0
         if args.command == "import":
             documents = _manifest(manifest_path)
         elif args.dry_run:
@@ -355,6 +125,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             documents = download_all(config.impots)
         with PaperlessClient(config.paperless) as client:
+            if args.dry_run:
+                client.client.event_hooks["request"].append(_read_only)
             client.check()
             results = import_missing(
                 client,
@@ -363,8 +135,10 @@ def main(argv: list[str] | None = None) -> int:
                 config.import_,
                 dry_run=args.dry_run,
             )
-        report_path = config.base_dir / "sync-report.json"
+        report_path = config.report_path or config.base_dir / "sync-report.json"
+        report_path.parent.mkdir(parents=True, exist_ok=True)
         write_sync_report(report_path, results)
+        os.chmod(report_path, 0o600)
         counts: dict[str, int] = {}
         for result in results:
             counts[result.action] = counts.get(result.action, 0) + 1
@@ -377,6 +151,11 @@ def main(argv: list[str] | None = None) -> int:
     except Exception as exc:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
+
+
+def _read_only(request):
+    if request.method not in {"GET", "HEAD"}:
+        raise RuntimeError("Dry-run blocked a write request to Paperless")
 
 
 if __name__ == "__main__":
