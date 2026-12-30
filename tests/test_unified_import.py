@@ -13,6 +13,7 @@ from paperless_import_common.paperless import PaperlessClient
 from paperless_import_common.pdf_normalize import normalized_pdf_copy
 from schwab_documents import cli as bank_cli
 from schwab_documents.catalog import Candidate, Catalog
+from impots_pro import cli as pro_cli
 
 
 def config_file(tmp_path):
@@ -111,6 +112,26 @@ def test_source_is_required_for_import():
     with pytest.raises(SystemExit) as exc:
         cli.main(["import"])
     assert exc.value.code == 2
+
+
+def test_all_includes_configured_pro_source_without_requiring_it_in_old_configs(tmp_path, monkeypatch):
+    path, data = config_file(tmp_path)
+    data['impots_pro'] = {'download_dir':'pro'}
+    data['import']['impots_pro'] = {'rules':[]}
+    path.write_text(yaml.safe_dump(data))
+    called=[]
+    for name, adapter in [('impots_particuliers',tax_cli),('schwab',bank_cli),('impots_pro',pro_cli)]:
+        monkeypatch.setattr(adapter,'main',lambda args,name=name: called.append(name) or 0)
+    assert cli.main(['--config',str(path),'--source','all','--dry-run','download'])==0
+    assert called==['impots_particuliers','schwab','impots_pro']
+
+
+def test_all_validates_pro_rules_before_running_any_source(tmp_path, monkeypatch):
+    path,data=config_file(tmp_path)
+    data['impots_pro'] = {'download_dir':'pro'}
+    path.write_text(yaml.safe_dump(data))
+    monkeypatch.setattr(tax_cli,'main',lambda *_:pytest.fail('must validate pro before starting download'))
+    assert cli.main(['--config',str(path),'--source','all','download'])==1
 
 
 def test_all_sources_cannot_reuse_one_legacy_flat_rule_set(tmp_path, monkeypatch):

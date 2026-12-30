@@ -25,6 +25,13 @@ schwab:
   login_timeout_seconds: 900
   timeout_seconds: 45
   max_pages: 1000
+impots_pro:
+  login_url: https://cfspro.impots.gouv.fr
+  download_dir: downloads/impots_pro
+  state_dir: .state/impots_pro
+  login_timeout_seconds: 900
+  print_timeout_seconds: 180
+  sections: []
 import:
   impots_particuliers:
     normalized_dir: .state/normalized
@@ -134,3 +141,22 @@ import:
       - incoming
       correspondent_name: Charles Schwab
     report_path: .state/reports/schwab.json
+  impots_pro:
+    normalized_dir: .state/normalized
+    update_existing_metadata: false
+    wait_for_tasks: true
+    task_timeout_seconds: 600
+    report_path: .state/reports/impots_pro.json
+    rules:
+    - filename_pattern: ''
+      title_pattern: '^Avis de '
+      document_type: Avis d'impot
+    - filename_pattern: ''
+      title_pattern: '^Déclaration '
+      document_type: Declaration
+      tags:
+      - declaration
+    - filename_pattern: ''
+      correspondent_name: Direction des finances
+      tags:
+      - incoming

@@ -5,7 +5,7 @@ build-backend = "hatchling.build"
 [project]
 name = "paperless-import"
 version = "0.1.0"
-description = "Import impots particuliers and Schwab Equity Award Center documents into Paperless-ngx"
+description = "Download personal and professional tax and Schwab documents and sync them to Paperless-ngx"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
@@ -24,9 +24,10 @@ Repository = "https://github.com/dmitry-pervushin/paperless-download-sync"
 paperless-import = "paperless_import.cli:main"
 impots-paperless = "impots_paperless.cli:main"
 schwab-paperless = "schwab_documents.cli:main"
+impots-pro = "impots_pro.cli:main"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/paperless_import", "src/impots_paperless", "src/schwab_documents"]
+packages = ["src/paperless_import", "src/impots_paperless", "src/schwab_documents", "src/impots_pro"]
 
 [tool.pytest.ini_options]
 pythonpath = ["src"]

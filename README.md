@@ -1,13 +1,13 @@
 # paperless-download-sync
 
-Единое приложение для документов **impots particuliers** и **Schwab Equity Award
-Center**. Оба адаптера используют `paperless-import-common`: клиент Paperless,
+Единое приложение для документов **impots particuliers**, **impots pro** и **Schwab Equity Award
+Center**. Адаптеры используют `paperless-import-common`: клиент Paperless,
 нормализацию PDF, кэш копий, сравнение SHA-256, правила метаданных и ожидание задач.
 
 Короткая инструкция для копирования в DokuWiki — [README.dokuwiki](README.dokuwiki).
 
 В одном приложении доступны `paperless-import`, а также прежние команды
-`impots-paperless` и `schwab-paperless`. `paperless-toolbox` и `pdf-cleanup`
+`impots-paperless`, `impots-pro` и `schwab-paperless`. `paperless-toolbox` и `pdf-cleanup`
 по-прежнему поставляются общим пакетом.
 
 ## Установка
@@ -114,7 +114,7 @@ import:
 
 ## Запуск
 
-Проверить оба архива без браузера и записи в Paperless:
+Проверить все настроенные архивы без браузера и записи в Paperless:
 
 ```bash
 .venv/bin/paperless-import --source all --dry-run import
@@ -124,6 +124,7 @@ import:
 
 ```bash
 .venv/bin/paperless-import --source impots_particuliers download
+.venv/bin/paperless-import --source impots_pro download
 .venv/bin/paperless-import --source schwab download
 .venv/bin/paperless-import --source schwab download --recent-days 120
 ```
@@ -148,11 +149,18 @@ import:
 `sync` выполняет download → import. `--dry-run sync` использует существующие
 manifest, без браузера; фильтры дат нужно применить отдельным download.
 `--source all` доступен для общих команд download/import/sync и выполняет
-источники последовательно, с остановкой при ошибке. Опции и конфигурации
-проверяются для обоих источников до начала выполнения. Операции нескольких
+настроенные источники последовательно, с остановкой при ошибке. Источник должен
+присутствовать в конфиге; старые конфиги с двумя источниками продолжают работать.
+Опции и конфигурации проверяются для всех источников до начала выполнения. Операции нескольких
 источников не являются одной транзакцией Paperless.
 
 ## Общий вход через Chrome
+
+Профессиональный кабинет использует тот же профиль Chrome и Bitwarden.
+Источник `impots_pro` работает с активным предприятием в «Compte fiscal»:
+получает CFE, декларации и другие доступные PDF. Каждая декларация BIC
+сохраняется отдельным PDF со всеми её формами через штатную очередь печати.
+Подробнее: [impots pro](docs/impots-pro.md).
 
 Используется обычный Chrome с выделенным профилем, затем подключается Playwright.
 Прямой запуск браузера через Playwright в проверенном кабинете давал отказ;
@@ -171,7 +179,7 @@ manifest, без браузера; фильтры дат нужно примен
 При объединении рабочей установки профиль оставлен по прежнему пути в
 `../schwab/.state/`, чтобы не перемещать открытый браузер. Порт управления
 должен быть доступен только на 127.0.0.1. Закройте отдельное окно после работы,
-если оно больше не нужно. Оба источника используют этот профиль; Bitwarden
+если оно больше не нужно. Все источники используют этот профиль; Bitwarden
 устанавливается и разблокируется в нём вручную. Подробнее —
 [общий Chrome и Bitwarden](docs/shared-browser.md).
 

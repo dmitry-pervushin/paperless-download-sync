@@ -73,7 +73,7 @@ _downloads = weakref.WeakKeyDictionary()
 
 
 @contextmanager
-def chrome_page(config: ChromeConfig, *, hosts: tuple[str, ...], login_url: str):
+def chrome_page(config: ChromeConfig, *, hosts: tuple[str, ...], login_url: str, preferred_page=None):
     from playwright.sync_api import sync_playwright
     if not chrome_running(config.cdp_url):
         if config.headless:
@@ -105,7 +105,8 @@ def chrome_page(config: ChromeConfig, *, hosts: tuple[str, ...], login_url: str)
         finally:
             probe.close()
         pages = [page for page in context.pages if host_matches(page.url, hosts)]
-        page = pages[-1] if pages else context.new_page()
+        preferred = [page for page in pages if preferred_page is not None and preferred_page(page)]
+        page = (preferred or pages)[-1] if pages else context.new_page()
         page.set_default_timeout(config.timeout_seconds * 1000)
         _downloads[page] = RawDownloads(browser, config.downloads_dir, config.timeout_seconds)
         try:

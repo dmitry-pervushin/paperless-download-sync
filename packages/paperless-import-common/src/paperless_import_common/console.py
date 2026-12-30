@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import re
 import sys
 from typing import TextIO
 
@@ -47,3 +48,10 @@ def download_progress(number: int, total: int, title: str, status: str) -> None:
     label = " ".join(title.split())
     result = " ".join(status.split())
     print(f"[{number}/{total}] {label} — {result}", flush=True)
+
+
+def safe_error(exc: BaseException) -> str:
+    value = re.sub(r"(?:https?|wss?|blob)://[^\s<>\"']+", "<url>", str(exc))
+    value = re.sub(r"(?i)\b(authorization|access_token|refresh_token|jsessionid|cookie|javax\.faces\.ViewState)[\"']?\s*[:=]\s*[\"']?[^\s,;}\"']+",
+                   r"\1=<redacted>", value)
+    return value[:2000]

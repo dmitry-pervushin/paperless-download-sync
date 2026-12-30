@@ -15,7 +15,7 @@ Creates .venv with Python 3.11+ and installs paperless-import.
 Options:
   --recreate  Remove the existing .venv before creating it again.
   --dev       Install development dependencies, including pytest.
-  --skip-browser  Compatibility option; both sources use installed Google Chrome.
+  --skip-browser  Compatibility option; sources use installed Google Chrome.
   -h, --help  Show this help.
 
 Set PYTHON_BIN to select a particular interpreter, for example:
@@ -111,7 +111,7 @@ fi
 # The old impots distribution also owned paperless-toolbox. Its uninstall can
 # remove the newly installed shared launcher; restore its single new owner last.
 "$venv_python" -m pip install --no-deps --force-reinstall -e "$common_dir"
-echo "Both sources use installed Google Chrome; no bundled browser download is needed."
+echo "Sources use installed Google Chrome; no bundled browser download is needed."
 
 if [[ ! -e "$project_dir/config.yaml" ]]; then
     cp "$project_dir/config.example.yaml" "$project_dir/config.yaml"
