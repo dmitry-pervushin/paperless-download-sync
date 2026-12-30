@@ -1,3 +1,4 @@
+from paperless_import_common import source_import
 import json
 
 import httpx
@@ -52,7 +53,7 @@ def test_both_sources_use_the_shared_config_without_crossing_metadata_or_reports
     write_pdf(bank_pdf, 250)
     with Catalog(tmp_path / ".state/catalog.sqlite3", tmp_path / "bank") as catalog:
         catalog.store(Candidate("Equity - EXAMPLE", "Statement (Corrected)", "2026-03-04", "one"), bank_pdf)
-        catalog.export(True)
+        catalog.checkpoint(complete=True)
     normalized_tax = normalized_pdf_copy(tax_pdf, tmp_path / ".state/normalized")
     methods = []
 
@@ -80,8 +81,7 @@ def test_both_sources_use_the_shared_config_without_crossing_metadata_or_reports
         raise AssertionError("dry-run must use the existing manifests")
 
     monkeypatch.setenv("PAPERLESS_TOKEN", "test-token")
-    monkeypatch.setattr(tax_cli, "PaperlessClient", factory)
-    monkeypatch.setattr(bank_cli, "PaperlessClient", factory)
+    monkeypatch.setattr(source_import, "PaperlessClient", factory)
     monkeypatch.setattr(tax_cli, "download_all", no_browser)
     monkeypatch.setattr("schwab_documents.downloader.run", no_browser)
     assert cli.main(["--config", str(path), "--source", "all", "--dry-run", command]) == 0

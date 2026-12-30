@@ -12,7 +12,8 @@ from paperless_import_common.browser import expect_download
 from paperless_import_common.console import download_progress
 
 from .browser import browser_page, open_documents
-from .catalog import Candidate, Catalog, atomic_json
+from .catalog import Candidate, Catalog
+from paperless_import_common.download import download_run
 from .config import SchwabConfig
 
 LIST_PATH = "/StatementsInterface/Statements/equity-awards-center/documents"
@@ -259,63 +260,40 @@ def download_row(page, row, document: EquityDocument, config: SchwabConfig, cata
 def run(config: SchwabConfig, mode: str, *, start: date | None = None, end: date | None = None) -> dict:
     scope = {"source": "equity-award-center", "from": str(start) if start else None,
              "to": str(end) if end else None, "categories": list(config.categories)}
-    report = {"scope": scope, "seen": 0, "downloaded": 0, "unchanged": 0, "unsupported": 0}
-    with Catalog(config.catalog, config.download_dir) as catalog:
-        run_id = catalog.start(mode, scope)
-        phase = "browser"
-        try:
-            with browser_page(config) as page:
-                phase = "login"
-                open_documents(page, config)
-                phase = "search"
-                documents = search(page, config, start, end)
-                report["seen"] = len(documents)
-                for document in documents:
-                    catalog.observe(document.candidate)
-                if mode == "download" and documents:
-                    phase = "download"
-                    offset = 0
-                    for page_number in range(1, config.max_pages + 1):
-                        if "Equity Award Center" not in page.locator(config.selectors.account).inner_text():
-                            raise RuntimeError("The selected source account changed")
-                        rows = wait_rows(page, config, documents, offset)
-                        for i in range(rows.count()):
-                            document = documents[offset + i]
-                            title = f"{document.candidate.created} {document.candidate.title}"
-                            if "PDF" not in document.formats:
-                                report["unsupported"] += 1
-                                download_progress(offset + i + 1, len(documents), title, "skipped (PDF unavailable)")
-                                continue
-                            changed = download_row(page, rows.nth(i), document, config, catalog)
-                            report["downloaded" if changed else "unchanged"] += 1
-                            download_progress(offset + i + 1, len(documents), title,
-                                              "saved" if changed else "already downloaded")
-                        offset += rows.count()
-                        if offset == len(documents):
-                            break
-                        next_page = page.locator(config.selectors.next_page)
-                        if next_page.count() != 1 or not next_page.is_visible() or next_page.get_attribute("aria-disabled") == "true":
-                            raise RuntimeError("Pagination ended before all EAC documents were processed")
-                        next_page.press("Enter")
-                    else:
-                        raise RuntimeError("Pagination exceeded max_pages")
-                report.update(state="complete", phase="finished")
-                if mode == "download":
-                    phase = "publish_manifest"
-                    catalog.export(complete=True, download_run={"id": run_id, "scope": scope})
-                catalog.finish(run_id, "complete", report)
-        except BaseException as exc:
-            report.update(state="incomplete", phase=phase, error=type(exc).__name__, error_message=safe_error(exc))
-            catalog.finish(run_id, "incomplete", report)
-            if mode == "download":
-                # Publish only successful snapshots. Preserve the last complete
-                # archive even when a newer login/search/download fails. A sync
-                # still stops here and never imports after a failed download.
-                partial = catalog.export(complete=False, path=config.download_dir / "manifest.incomplete.json")
-                manifest = config.download_dir / "manifest.json"
-                if not manifest.exists():
-                    atomic_json(manifest, partial)
-            raise
-        finally:
-            atomic_json(config.catalog.parent / f"{mode}-report.json", report)
+    catalog = Catalog(config.legacy_catalog, config.download_dir)
+    report_path = config.state_dir / f"{mode}-report.json"
+    with download_run(catalog, report_path, scan=mode == "scan", scope=scope) as report:
+        with browser_page(config) as page:
+            report["phase"] = "login"
+            open_documents(page, config)
+            report["phase"] = "search"
+            documents = search(page, config, start, end)
+            report["seen"] = len(documents)
+            if mode == "download" and documents:
+                report["phase"] = "download"
+                offset = 0
+                for page_number in range(1, config.max_pages + 1):
+                    if "Equity Award Center" not in page.locator(config.selectors.account).inner_text():
+                        raise RuntimeError("The selected source account changed")
+                    rows = wait_rows(page, config, documents, offset)
+                    for i in range(rows.count()):
+                        document = documents[offset + i]
+                        title = f"{document.candidate.created} {document.candidate.title}"
+                        if "PDF" not in document.formats:
+                            report["unsupported"] += 1
+                            download_progress(offset + i + 1, len(documents), title, "skipped (PDF unavailable)")
+                            continue
+                        changed = download_row(page, rows.nth(i), document, config, catalog)
+                        report["downloaded" if changed else "unchanged"] += 1
+                        download_progress(offset + i + 1, len(documents), title,
+                                          "saved" if changed else "already downloaded")
+                    offset += rows.count()
+                    if offset == len(documents):
+                        break
+                    next_page = page.locator(config.selectors.next_page)
+                    if next_page.count() != 1 or not next_page.is_visible() or next_page.get_attribute("aria-disabled") == "true":
+                        raise RuntimeError("Pagination ended before all EAC documents were processed")
+                    next_page.press("Enter")
+                else:
+                    raise RuntimeError("Pagination exceeded max_pages")
     return report

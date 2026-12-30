@@ -10,9 +10,9 @@ from datetime import datetime
 from urllib.parse import parse_qs, parse_qsl, urljoin, urlsplit, urlunsplit
 
 from paperless_import_common.archive import DocumentArchive
-from paperless_import_common.console import download_progress, safe_error
+from paperless_import_common.console import download_progress
 from paperless_import_common.pdf_capture import capture_pdf
-from paperless_import_common.state import atomic_json
+from paperless_import_common.download import download_run
 
 from .browser import browser_page, open_account
 from .config import ProConfig
@@ -419,16 +419,17 @@ def download_candidate(page, candidate: Candidate, config: ProConfig, account: s
 
 
 def run(config: ProConfig, *, scan: bool = False) -> dict:
-    report = {"source": "impots_pro", "state": "incomplete", "phase": "login",
-              "seen": 0, "downloaded": 0, "unchanged": 0, "sections": {}}
     archive = DocumentArchive(config.download_dir, "impots_pro")
-    try:
+    report_path = config.state_dir / ("scan-report.json" if scan else "download-report.json")
+    with download_run(archive, report_path, scan=scan) as report:
+        report["phase"] = "login"
         with browser_page(config) as initial:
             page = open_account(initial, config)
             account = company(page)
             report["account_key"] = hashlib.sha256(account.encode()).hexdigest()[:16]
             report["phase"] = "discovery"
             candidates, report["sections"] = discover(page, config, account)
+            report["scope"] = {"account_key": report["account_key"], "sections": list(report["sections"])}
             report["seen"] = len(candidates)
             if not scan:
                 report["phase"] = "download"
@@ -441,12 +442,4 @@ def run(config: ProConfig, *, scan: bool = False) -> dict:
                     report["downloaded" if new else "unchanged"] += 1
                     download_progress(number, len(candidates), candidate.title,
                                       "saved" if new else "already downloaded")
-                archive.checkpoint(complete=True, scope={"account_key": report["account_key"],
-                                                        "sections": list(report["sections"])})
-            report.update(state="complete", phase="finished")
-    except BaseException as exc:
-        report.update(error=type(exc).__name__, detail=safe_error(exc))
-        raise
-    finally:
-        atomic_json(config.state_dir / ("scan-report.json" if scan else "download-report.json"), report)
     return report

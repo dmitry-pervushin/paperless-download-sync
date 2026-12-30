@@ -19,7 +19,7 @@ schwab:
   login_url: https://schwab.com/nvidia
   statements_url: https://client.schwab.com/retail/accounts/statements/
   download_dir: /Users/dpervushin/P/home/schwab/downloads
-  catalog: /Users/dpervushin/P/home/schwab/.state/catalog.sqlite3
+  state_dir: /Users/dpervushin/P/home/schwab/.state
   date_range_label: Last 10 years
   categories: []
   login_timeout_seconds: 900

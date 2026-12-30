@@ -17,6 +17,7 @@ from .config import ImportConfig, PaperlessConfig, rule_matches
 from .console import bright_blue, gray, progress, yellow
 from .manifest import DownloadedDocument
 from .pdf_compare import EXACT_CONTENT, PdfDocument, compare_pdf_content
+from .state import atomic_json
 
 
 @dataclass
@@ -308,11 +309,7 @@ def _write_index(path: Path, documents: dict[int, IndexedDocument]) -> None:
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "documents": [asdict(item) for item in documents.values()],
     }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    atomic_json(path, payload)
 
 
 def build_exact_index(
@@ -571,10 +568,7 @@ def write_sync_report(path: Path, results: list[ImportResult]) -> None:
         "generated_at": datetime.now(timezone.utc).isoformat(),
         "results": [asdict(item) for item in results],
     }
-    path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    atomic_json(path, payload)
 
 
 def write_deletion_report(
@@ -608,11 +602,7 @@ def write_deletion_report(
         "declined_ids": declined_ids or [],
         "failures": failures,
     }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+    atomic_json(path, payload)
 
 
 def _document_type_id_for(

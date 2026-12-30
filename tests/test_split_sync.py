@@ -1,3 +1,4 @@
+from paperless_import_common import source_import
 import json
 
 import httpx
@@ -57,7 +58,7 @@ def test_tax_sync_after_split_imports_once_and_reuses_manifest_in_dry_run(tmp_pa
         write_download_manifest(settings.download_dir / "manifest.json", [document])
         return [document]
 
-    monkeypatch.setattr(cli, "PaperlessClient", client_factory)
+    monkeypatch.setattr(source_import, "PaperlessClient", client_factory)
     monkeypatch.setattr(cli, "download_all", download)
     args = ["--config", str(config), "sync"]
     assert cli.main(args) == 0

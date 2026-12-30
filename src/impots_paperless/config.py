@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field, fields
 from pathlib import Path
 
 import yaml
@@ -8,7 +8,7 @@ import yaml
 from paperless_import_common.browser import ChromeConfig, load_browser_config
 
 from paperless_import_common.config import (
-    ImportConfig, ImportRule, PaperlessConfig, rule_matches,
+    AppConfig as CommonConfig, ImportConfig, ImportRule, PaperlessConfig, rule_matches,
     _resolved, _section, load_config as load_common_config,
 )
 
@@ -23,12 +23,8 @@ class ImpotsConfig:
 
 
 @dataclass(frozen=True)
-class AppConfig:
-    impots: ImpotsConfig
-    paperless: PaperlessConfig
-    import_: ImportConfig
-    base_dir: Path
-    report_path: Path | None = None
+class AppConfig(CommonConfig):
+    impots: ImpotsConfig = field(default_factory=ImpotsConfig)
 
 
 def load_config(path: str | Path) -> AppConfig:
@@ -48,8 +44,5 @@ def load_config(path: str | Path) -> AppConfig:
             login_timeout_seconds=int(impots.get("login_timeout_seconds", 900)),
             browser=browser,
         ),
-        paperless=common.paperless,
-        import_=common.import_,
-        base_dir=base,
-        report_path=common.report_path,
+        **{item.name: getattr(common, item.name) for item in fields(CommonConfig)},
     )

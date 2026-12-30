@@ -28,7 +28,7 @@ def test_repeated_download_and_corrections_preserve_versions(tmp_path):
         duplicate.write_bytes(original_bytes)
         assert not catalog.store(candidate, duplicate)
         assert catalog.store(candidate, pdf(tmp_path / "corrected.part", pages=2))
-        payload = catalog.export(True)
+        payload = catalog.checkpoint(complete=True)
         assert len(payload["documents"]) == 2
         documents = load_download_manifest(directory / "manifest.json")
         assert {document.created for document in documents} == {"2026-03-04"}
@@ -43,15 +43,15 @@ def test_html_and_partial_manifest_cannot_be_imported(tmp_path):
         invalid.write_text("<html>Log in</html>")
         with pytest.raises(ValueError, match="not a PDF"):
             catalog.store(Candidate("Equity", "Statement", None, "one"), invalid)
-        catalog.export(False)
+        catalog.checkpoint()
         with pytest.raises(RuntimeError, match="incomplete"):
-            checked_manifest(tmp_path / "downloads/manifest.json")
+            checked_manifest(tmp_path / "downloads/manifest.incomplete.json")
 
 
 def test_lost_original_is_detected_before_any_import(tmp_path):
     with Catalog(tmp_path / "catalog.sqlite3", tmp_path / "downloads") as catalog:
         catalog.store(Candidate("Equity", "Statement", "2026-01-01", "one"), pdf(tmp_path / "one.part"))
-        payload = catalog.export(True)
+        payload = catalog.checkpoint(complete=True)
         Path(payload["documents"][0]["path"]).unlink()
         with pytest.raises(RuntimeError, match="missing or changed"):
             checked_manifest(tmp_path / "downloads/manifest.json")

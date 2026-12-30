@@ -2,13 +2,11 @@ from __future__ import annotations
 
 import argparse
 import json
-import os
 from datetime import date, timedelta
-from pathlib import Path
 
-from paperless_import_common.files import sha256_file
-from paperless_import_common.manifest import load_download_manifest
-from paperless_import_common.paperless import PaperlessClient, build_exact_index, import_missing, write_sync_report
+from paperless_import_common.manifest import checked_download_manifest as checked_manifest
+from paperless_import_common.source_import import import_archive
+from paperless_import_common.cli import main as toolbox_main
 
 from .browser import browser_page, open_documents
 from .catalog import Catalog
@@ -31,34 +29,14 @@ def _parser():
     return parser
 
 
-def _read_only(request):
-    if request.method not in {"GET", "HEAD"}:
-        raise RuntimeError("Dry-run blocked a write request to Paperless")
-
-
-def checked_manifest(path: Path):
-    if not path.is_file():
-        raise RuntimeError("No downloaded manifest; run download first")
-    payload = json.loads(path.read_text(encoding="utf-8"))
-    if payload.get("complete") is not True:
-        raise RuntimeError("The latest download was incomplete; finish download before importing")
-    documents = load_download_manifest(path)
-    # Validate the archive before indexing/uploading so one missing PDF cannot
-    # turn a partial archive into an apparently successful synchronization.
-    for document in documents:
-        original = Path(document.path)
-        if not original.is_file() or sha256_file(original) != document.sha256:
-            raise RuntimeError("A downloaded original is missing or changed; run verify")
-    return documents
-
-
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
         config = load_config(args.config)
         common, source = config.common, config.schwab
         if args.command in {"status", "verify"}:
-            with Catalog(source.catalog, source.download_dir) as catalog:
+            with Catalog(source.legacy_catalog, source.download_dir,
+                         report_path=source.state_dir / "download-report.json") as catalog:
                 result = catalog.status() if args.command == "status" else catalog.verify()
             print(json.dumps(result, indent=2, ensure_ascii=False))
             return 2 if result.get("invalid") else 0
@@ -95,37 +73,13 @@ def main(argv: list[str] | None = None) -> int:
                     return 0
             elif start or end:
                 raise ValueError("Dry-run sync uses the existing manifest; date filters require download first")
-        documents = None
-        if args.command != "paperless-index":
-            documents = checked_manifest(source.download_dir / "manifest.json")
-            latest_report = source.catalog.parent / "download-report.json"
-            if latest_report.is_file():
-                latest = json.loads(latest_report.read_text(encoding="utf-8"))
-                if latest.get("state") == "incomplete":
-                    print("Using the last completed archive; the latest download attempt did not finish. "
-                          "It may not include newer documents from Schwab.")
-            if not documents:
-                print("The completed search contains no downloaded PDF documents")
-                return 0
-        with PaperlessClient(common.paperless) as client:
+        if args.command == "paperless-index":
+            forwarded = ["--config", args.config, "--source", "schwab"]
             if args.dry_run:
-                client.client.event_hooks["request"].append(_read_only)
-            client.check()
-            if args.command == "paperless-index":
-                index = build_exact_index(client, common.paperless.index_cache)
-                print(f"Indexed {len(index)} hashes")
-                return 0
-            results = import_missing(client, documents, common.paperless, common.import_, dry_run=args.dry_run)
-        report_path = common.report_path or common.base_dir / "sync-report.json"
-        report_path.parent.mkdir(parents=True, exist_ok=True)
-        write_sync_report(report_path, results)
-        os.chmod(report_path, 0o600)
-        counts = {}
-        for result in results:
-            counts[result.action] = counts.get(result.action, 0) + 1
-        print("Done: " + ", ".join(f"{key}={value}" for key, value in counts.items()))
-        print(f"Report: {report_path}")
-        return 2 if any(key in counts for key in ("error", "failure", "timeout")) else 0
+                forwarded.append("--dry-run")
+            return toolbox_main([*forwarded, "paperless-index"])
+        return import_archive(common, dry_run=args.dry_run,
+                              download_report=source.state_dir / "download-report.json")
     except KeyboardInterrupt:
         print("Interrupted; completed files remain in the local archive")
         return 130

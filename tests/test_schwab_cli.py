@@ -1,3 +1,4 @@
+from paperless_import_common import source_import
 import json
 
 import httpx
@@ -20,7 +21,7 @@ def test_dry_run_sync_calls_shared_import_without_browser_or_remote_writes(tmp_p
     with Catalog(tmp_path / ".state/catalog.sqlite3", tmp_path / "downloads") as catalog:
         catalog.store(Candidate("Equity - EXAMPLE", "Stock Statement (Corrected)", "2026-03-04", "one"),
                       tmp_path / "source.pdf")
-        catalog.export(True)
+        catalog.checkpoint(complete=True)
     monkeypatch.setenv("PAPERLESS_TOKEN", "test-token")
     requests = []
 
@@ -38,7 +39,7 @@ def test_dry_run_sync_calls_shared_import_without_browser_or_remote_writes(tmp_p
     def no_browser(*args, **kwargs):
         raise AssertionError("dry-run must not open the browser")
 
-    monkeypatch.setattr(cli, "PaperlessClient", client_factory)
+    monkeypatch.setattr(source_import, "PaperlessClient", client_factory)
     monkeypatch.setattr(cli, "browser_page", no_browser)
     monkeypatch.setattr("schwab_documents.downloader.run", no_browser)
     assert cli.main(["--config", str(config), "--dry-run", "sync"]) == 0
@@ -52,7 +53,7 @@ def test_dry_run_sync_calls_shared_import_without_browser_or_remote_writes(tmp_p
 @pytest.mark.parametrize("method", ["POST", "PATCH", "DELETE", "PUT"])
 def test_dry_run_transport_guard_blocks_writes(method):
     with pytest.raises(RuntimeError, match="blocked"):
-        cli._read_only(httpx.Request(method, "https://paperless.example/api/documents/"))
+        source_import.read_only_request(httpx.Request(method, "https://paperless.example/api/documents/"))
 
 
 def test_config_rejects_nonlocal_browser_control_and_preserves_relative_paths(tmp_path):
@@ -75,5 +76,5 @@ def test_sync_does_not_import_previous_archive_after_download_failure(tmp_path, 
         raise AssertionError("sync must stop after the failed download")
 
     monkeypatch.setattr("schwab_documents.downloader.run", failed_download)
-    monkeypatch.setattr(cli, "PaperlessClient", no_paperless)
+    monkeypatch.setattr(source_import, "PaperlessClient", no_paperless)
     assert cli.main(["--config", str(config), "sync"]) == 1

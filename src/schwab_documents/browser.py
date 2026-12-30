@@ -15,7 +15,7 @@ def browser_page(config: SchwabConfig):
     """Use the same ordinary Chrome profile and extensions as the tax source."""
     browser = config.browser or ChromeConfig(
         profile=config.browser_profile,
-        downloads_dir=config.catalog.parent / "browser-downloads",
+        downloads_dir=config.state_dir / "browser-downloads",
         cdp_url=config.cdp_url,
         executable=config.chrome_executable,
         timeout_seconds=config.timeout_seconds,

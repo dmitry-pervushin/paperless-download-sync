@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import json
 import re
-from dataclasses import asdict, dataclass
-from datetime import date, datetime, timezone
-from pathlib import Path
-from typing import Any
+from datetime import date
+from paperless_import_common.manifest import (
+    DownloadedDocument as CommonDocument,
+    load_download_manifest as _load_manifest,
+    write_download_manifest as _write_manifest,
+)
 
 
 DOCUMENT_DATE_RE = re.compile(
@@ -71,59 +72,23 @@ def document_date_from_filename(value: str) -> tuple[str | None, str | None]:
         return None, match.group(0)
 
 
-@dataclass(frozen=True)
-class DownloadedDocument:
-    path: str
-    sha256: str
-    source_url: str
-    title: str
-    year: int | None
-    downloaded_at: str
-
+class DownloadedDocument(CommonDocument):
     @property
     def import_title(self) -> str:
         return clean_document_title(self.title)
 
     @property
     def import_created(self) -> str | None:
-        return document_date_from_title(self.title)
+        return self.created or document_date_from_title(self.title)
 
     @classmethod
-    def create(
-        cls,
-        path: Path,
-        sha256: str,
-        source_url: str,
-        title: str,
-        year: int | None,
-    ) -> "DownloadedDocument":
-        return cls(
-            path=str(path.resolve()),
-            sha256=sha256,
-            source_url=source_url,
-            title=source_document_title(title),
-            year=year,
-            downloaded_at=datetime.now(timezone.utc).isoformat(),
-        )
+    def create(cls, path, sha256, source_url, title, year=None, created=None):
+        return super().create(path, sha256, source_url, source_document_title(title), year, created)
 
 
-def load_download_manifest(path: Path) -> list[DownloadedDocument]:
-    if not path.exists():
-        return []
-    raw = json.loads(path.read_text(encoding="utf-8"))
-    return [DownloadedDocument(**item) for item in raw.get("documents", [])]
+def load_download_manifest(path):
+    return _load_manifest(path, document_type=DownloadedDocument)
 
 
-def write_download_manifest(
-    path: Path, documents: list[DownloadedDocument]
-) -> None:
-    payload: dict[str, Any] = {
-        "version": 1,
-        "generated_at": datetime.now(timezone.utc).isoformat(),
-        "documents": [asdict(document) for document in documents],
-    }
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(
-        json.dumps(payload, ensure_ascii=False, indent=2) + "\n",
-        encoding="utf-8",
-    )
+def write_download_manifest(path, documents):
+    return _write_manifest(path, documents, complete=True, source="impots_particuliers")

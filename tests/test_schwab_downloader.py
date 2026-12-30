@@ -150,7 +150,7 @@ def test_download_request_id_is_checked_before_file_can_be_saved(tmp_path):
     row = SimpleNamespace(locator=lambda _: SimpleNamespace(press=lambda _: None))
     page = SimpleNamespace(expect_request=request, expect_download=download)
     document = downloader.parse_documents({"documents": [item()]})[0]
-    with Catalog(config.catalog, config.download_dir) as catalog:
+    with Catalog(config.legacy_catalog, config.download_dir) as catalog:
         with pytest.raises(RuntimeError, match="does not match"):
             downloader.download_row(page, row, document, config, catalog)
         assert catalog.status()["artifacts"] == 0
@@ -176,7 +176,8 @@ def test_premature_end_of_pagination_marks_manifest_incomplete(tmp_path, monkeyp
     with pytest.raises(RuntimeError, match="Pagination ended"):
         downloader.run(config, "download")
     import json
-    payload = json.loads((config.download_dir / "manifest.json").read_text())
+    assert not (config.download_dir / "manifest.json").exists()
+    payload = json.loads((config.download_dir / "manifest.incomplete.json").read_text())
     assert payload["complete"] is False
 
 
@@ -192,9 +193,9 @@ def test_failed_new_download_preserves_the_published_complete_archive(tmp_path, 
     with pikepdf.new() as pdf:
         pdf.add_blank_page()
         pdf.save(tmp_path / "old.pdf")
-    with Catalog(config.catalog, config.download_dir) as catalog:
+    with Catalog(config.legacy_catalog, config.download_dir) as catalog:
         catalog.store(Candidate("Equity", "Old statement", "2026-01-01", "old"), tmp_path / "old.pdf")
-        catalog.export(True)
+        catalog.checkpoint(complete=True)
     manifest_path = config.download_dir / "manifest.json"
     before = manifest_path.read_bytes()
 
@@ -210,7 +211,7 @@ def test_failed_new_download_preserves_the_published_complete_archive(tmp_path, 
     assert len(checked_manifest(manifest_path)) == 1
     partial = json.loads((config.download_dir / "manifest.incomplete.json").read_text())
     assert partial["complete"] is False
-    report = json.loads((config.catalog.parent / "download-report.json").read_text())
+    report = json.loads((config.legacy_catalog.parent / "download-report.json").read_text())
     assert report["phase"] == "browser"
     assert report["error_message"] == "could not connect"
 
@@ -226,9 +227,9 @@ def test_partial_new_files_are_not_added_to_the_previous_complete_manifest(tmp_p
     with pikepdf.new() as pdf:
         pdf.add_blank_page()
         pdf.save(tmp_path / "old.pdf")
-    with Catalog(config.catalog, config.download_dir) as catalog:
+    with Catalog(config.legacy_catalog, config.download_dir) as catalog:
         catalog.store(Candidate("Equity", "Old statement", "2026-01-01", "old"), tmp_path / "old.pdf")
-        catalog.export(True)
+        catalog.checkpoint(complete=True)
     original = (config.download_dir / "manifest.json").read_bytes()
     page = SimpleNamespace(locator=lambda selector: SimpleNamespace(
         inner_text=lambda: "Equity Award Center", count=lambda: 0))

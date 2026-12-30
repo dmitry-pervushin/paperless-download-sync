@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import os
 import sys
 from pathlib import Path
 
@@ -11,10 +10,12 @@ from paperless_import_common.cli import (
     _confirm_filename_deletion,
 )
 
+from paperless_import_common.source_import import import_archive
+
 from .config import load_config
 from .downloader import download_all
-from .manifest import load_download_manifest
-from .paperless import PaperlessClient, import_missing, write_sync_report
+from .manifest import DownloadedDocument
+from .paperless import import_missing
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -85,15 +86,6 @@ def _parser() -> argparse.ArgumentParser:
     return parser
 
 
-def _manifest(config_path: Path) -> list:
-    documents = load_download_manifest(config_path)
-    if not documents:
-        raise RuntimeError(
-            f"No downloaded documents in {config_path}. Run download first."
-        )
-    return documents
-
-
 def main(argv: list[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     if args.command in {"paperless-index", "duplicates", "duplicates-by-name", "duplicates-normalized", "delete-imported-by-name", "nra-max"}:
@@ -101,7 +93,6 @@ def main(argv: list[str] | None = None) -> int:
         return toolbox_main(["--source", "impots_particuliers", *forwarded])
     try:
         config = load_config(args.config)
-        manifest_path = config.impots.download_dir / "manifest.json"
         if args.command == "download":
             if args.dry_run:
                 print(
@@ -117,34 +108,12 @@ def main(argv: list[str] | None = None) -> int:
                 return 0
             print(f"Done: {len(documents)} unique PDFs in {config.impots.download_dir}")
             return 0
-        if args.command == "import":
-            documents = _manifest(manifest_path)
-        elif args.dry_run:
-            print("Dry-run sync uses the existing manifest and does not open the browser.")
-            documents = _manifest(manifest_path)
-        else:
-            documents = download_all(config.impots)
-        with PaperlessClient(config.paperless) as client:
-            if args.dry_run:
-                client.client.event_hooks["request"].append(_read_only)
-            client.check()
-            results = import_missing(
-                client,
-                documents,
-                config.paperless,
-                config.import_,
-                dry_run=args.dry_run,
-            )
-        report_path = config.report_path or config.base_dir / "sync-report.json"
-        report_path.parent.mkdir(parents=True, exist_ok=True)
-        write_sync_report(report_path, results)
-        os.chmod(report_path, 0o600)
-        counts: dict[str, int] = {}
-        for result in results:
-            counts[result.action] = counts.get(result.action, 0) + 1
-        print("Done: " + ", ".join(f"{key}={value}" for key, value in counts.items()))
-        print(f"Report: {report_path}")
-        return 0 if not any(key in counts for key in ("error", "failure", "timeout")) else 2
+        if args.command == "sync" and not args.dry_run:
+            download_all(config.impots)
+        return import_archive(config, dry_run=args.dry_run,
+                              download_report=config.impots.download_dir / "download-report.json",
+                              document_type=DownloadedDocument, allow_legacy=True,
+                              import_documents=import_missing)
     except KeyboardInterrupt:
         print("\nCancelled.", file=sys.stderr)
         return 130
@@ -152,10 +121,6 @@ def main(argv: list[str] | None = None) -> int:
         print(f"Error: {exc}", file=sys.stderr)
         return 1
 
-
-def _read_only(request):
-    if request.method not in {"GET", "HEAD"}:
-        raise RuntimeError("Dry-run blocked a write request to Paperless")
 
 
 if __name__ == "__main__":

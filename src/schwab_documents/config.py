@@ -33,7 +33,8 @@ class Selectors:
 class SchwabConfig:
     browser_profile: Path
     download_dir: Path
-    catalog: Path
+    legacy_catalog: Path
+    state_dir: Path = Path(".state")
     statements_url: str = "https://client.schwab.com/retail/accounts/statements/"
     login_url: str = "https://schwab.com/nvidia"
     cdp_url: str = "http://127.0.0.1:9233"
@@ -90,10 +91,16 @@ def load_config(path: str | Path) -> AppConfig:
                (("login_timeout_seconds", 900), ("timeout_seconds", 45), ("max_pages", 1000))}
     if any(value <= 0 for value in numbers.values()):
         raise ValueError("Timeouts and max_pages must be positive")
+    # The former catalog option only locates a database for one-time read-only migration.
+    legacy_catalog = section.get("catalog")
+    default_state = Path(legacy_catalog).parent if legacy_catalog else Path(".state")
+    state_dir = local(section.get("state_dir", default_state))
+    legacy_path = local(legacy_catalog) if legacy_catalog else state_dir / "catalog.sqlite3"
     return AppConfig(common, SchwabConfig(
         browser_profile=browser.profile,
         download_dir=local(section.get("download_dir", "downloads")),
-        catalog=local(section.get("catalog", ".state/catalog.sqlite3")),
+        legacy_catalog=legacy_path,
+        state_dir=state_dir,
         statements_url=url,
         login_url=login_url,
         cdp_url=cdp_url,
